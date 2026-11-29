@@ -1,19 +1,23 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
 import { SaleRecord } from '../types';
+import { ADMIN_WHATSAPP } from '../constants';
+import { getWhatsAppLink } from '../services/routingUtils';
 import { AlertCircle, RefreshCw, ShoppingBag, CheckCircle2, Mail, Truck } from 'lucide-react';
 
 const PAYMENT_INSTRUCTIONS_TEXT =
   'After placing your order, our team will review your order and send payment instructions and a secure payment link to your registered email address. Your order will be processed after payment is successfully confirmed.';
 
 const Cart: React.FC = () => {
+  const navigate = useNavigate();
   const { cart, removeFromCart, clearCart, activeShowName, referralCode, activeSeller, addSale } = useStore();
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [cartError, setCartError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<SaleRecord | null>(null);
+  const [pendingWhatsappUrl, setPendingWhatsappUrl] = useState<string | null>(null);
   const [customerInfo, setCustomerInfo] = useState({
     name: '',
     email: '',
@@ -80,20 +84,42 @@ const Cart: React.FC = () => {
       // Save submitted order directly to Firebase Firestore & notify Admin
       const savedOrder = await addSale(orderData);
 
-      // Trigger server-side WhatsApp admin order alert (non-blocking if unconfigured)
-      try {
-        fetch('/api/whatsapp-order-alert', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          keepalive: true,
-          body: JSON.stringify({ order: savedOrder })
-        }).catch((waErr) => {
-          console.warn('WhatsApp order alert request failed:', waErr);
-        });
-      } catch (waErr) {
-        console.warn('WhatsApp order alert skipped:', waErr);
-      }
+      const confirmationNumber =
+        savedOrder.orderConfirmationNumber || `WL-${savedOrder.id.slice(-6).toUpperCase()}`;
+      const itemsText = savedOrder.products
+        .map(
+          (item, i) =>
+            `${i + 1}. ${item.name} (${item.size || 'Std'}/${item.color || 'Def'}) x${item.quantity} - $${(item.price * item.quantity).toFixed(2)}`
+        )
+        .join('\n');
 
+      const whatsappMessage = [
+        'NEW ORDER - W-LORD MARKET',
+        '--------------------------------',
+        `Confirmation: ${confirmationNumber}`,
+        `Order ID: ${savedOrder.id}`,
+        `Status: ${savedOrder.status}`,
+        `Store: ${savedOrder.sellerShopName || shopName}`,
+        `Ref Code: ${sellerCode}`,
+        '',
+        '--- CUSTOMER DETAILS ---',
+        `Name: ${savedOrder.customerName}`,
+        `Email: ${savedOrder.customerEmail}`,
+        `Phone: ${savedOrder.customerPhone}`,
+        `Address: ${savedOrder.customerAddress}, ${savedOrder.customerCity}, ${savedOrder.customerCountry} ${savedOrder.customerZip}`,
+        '',
+        '--- ORDERED ITEMS ---',
+        itemsText,
+        '',
+        '--- TOTALS ---',
+        `Subtotal: $${subtotal.toFixed(2)}`,
+        `Shipping: ${shipping === 0 ? 'FREE ($0.00)' : `$${shipping.toFixed(2)}`}`,
+        `Total: $${total.toFixed(2)}`,
+        '--------------------------------'
+      ].join('\n');
+
+      const waLink = getWhatsAppLink(ADMIN_WHATSAPP, whatsappMessage);
+      setPendingWhatsappUrl(waLink);
       setConfirmedOrder(savedOrder);
       clearCart();
       setIsCheckingOut(false);
@@ -215,6 +241,22 @@ const Cart: React.FC = () => {
           <div className="flex flex-col sm:flex-row gap-3">
             <Link
               to="/products"
+              onClick={(e) => {
+                if (!pendingWhatsappUrl) return;
+                e.preventDefault();
+                navigate('/products');
+                if (pendingWhatsappUrl.startsWith('whatsapp://')) {
+                  window.location.href = pendingWhatsappUrl;
+                } else {
+                  const waAnchor = document.createElement('a');
+                  waAnchor.href = pendingWhatsappUrl;
+                  waAnchor.target = '_blank';
+                  waAnchor.rel = 'noopener noreferrer';
+                  document.body.appendChild(waAnchor);
+                  waAnchor.click();
+                  document.body.removeChild(waAnchor);
+                }
+              }}
               className="flex-1 bg-black text-white py-4 rounded-xl font-black text-xs uppercase tracking-widest text-center hover:bg-blue-600 transition-all"
             >
               Continue Shopping
