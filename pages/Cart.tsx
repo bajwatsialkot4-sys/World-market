@@ -80,6 +80,20 @@ const Cart: React.FC = () => {
       // Save submitted order directly to Firebase Firestore & notify Admin
       const savedOrder = await addSale(orderData);
 
+      // Trigger server-side WhatsApp admin order alert (non-blocking if unconfigured)
+      try {
+        fetch('/api/whatsapp-order-alert', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: JSON.stringify({ order: savedOrder })
+        }).catch((waErr) => {
+          console.warn('WhatsApp order alert request failed:', waErr);
+        });
+      } catch (waErr) {
+        console.warn('WhatsApp order alert skipped:', waErr);
+      }
+
       setConfirmedOrder(savedOrder);
       clearCart();
       setIsCheckingOut(false);

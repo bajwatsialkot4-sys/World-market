@@ -17,7 +17,7 @@ const BrandLogo: React.FC<BrandLogoProps> = ({ className = "", showTagline = tru
         className="relative w-12 h-12 md:w-14 md:h-14 flex-shrink-0"
       >
         <img 
-          src="https://res.cloudinary.com/dc0ytviey/image/upload/v1775930088/IMG-20260410-WA0022_lbw18d.jpg" 
+          src="https://res.cloudinary.com/kyjntlkg/image/upload/v1795928357/file_000000004c4082308cacdb15f0698c0e_1.jpg" 
           alt="W-LORD MARKET Logo" 
           className="w-full h-full object-contain"
           referrerPolicy="no-referrer"
