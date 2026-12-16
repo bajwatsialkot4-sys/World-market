@@ -1,12 +1,12 @@
-
-import React, { Suspense, lazy } from 'react';
-import { HashRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import React, { Suspense, lazy, useEffect } from 'react';
+import { HashRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
 import BrandLogo from './components/BrandLogo';
 import ErrorBoundary from './components/ErrorBoundary';
+import { useStore } from './context/StoreContext';
 
-// Lazy load pages for better performance
-const Home = lazy(() => import('./pages/Home'));
+// Lazy load all route pages for optimal initial bundle size
+import Home from './pages/Home';
 const Products = lazy(() => import('./pages/Products'));
 const AIDesigner = lazy(() => import('./pages/AIDesigner'));
 const Contact = lazy(() => import('./pages/Contact'));
@@ -28,9 +28,43 @@ const SearchPage = lazy(() => import('./pages/Search'));
 const SellerProfile = lazy(() => import('./pages/SellerProfile'));
 const SellerLogin = lazy(() => import('./pages/SellerLogin'));
 const SellerRanking = lazy(() => import('./pages/SellerRanking'));
+const SellerPanel = lazy(() => import('./pages/SellerPanel'));
 const SportStore = lazy(() => import('./pages/SportStore'));
+const RequestSample = lazy(() => import('./pages/RequestSample'));
+const WholesaleQuote = lazy(() => import('./pages/WholesaleQuote'));
+const Account = lazy(() => import('./pages/Account'));
 
-import SellerPanel from './pages/SellerPanel';
+const RouteRealtimeGate: React.FC = () => {
+  const { pathname } = useLocation();
+  const { enableRealtimeCollections } = useStore();
+
+  useEffect(() => {
+    const p = (pathname || '/').toLowerCase();
+    if (p.startsWith('/admin')) {
+      enableRealtimeCollections({
+        products: true,
+        sales: true,
+        sellers: true,
+        notifications: true,
+        sellerFinancials: true
+      });
+    } else if (p.startsWith('/seller-panel') || p.startsWith('/seller-login')) {
+      enableRealtimeCollections({
+        products: true,
+        sales: true,
+        sellers: true,
+        notifications: true,
+        sellerFinancials: true
+      });
+    } else if (p.startsWith('/seller-ranking') || p.startsWith('/seller/') || p.startsWith('/register-show')) {
+      enableRealtimeCollections({ sellers: true });
+    } else if (p === '/account' || p.endsWith('/account')) {
+      enableRealtimeCollections({ sales: true });
+    }
+  }, [pathname, enableRealtimeCollections]);
+
+  return null;
+};
 
 const LoadingFallback = () => (
   <div className="min-h-screen flex flex-col items-center justify-center p-8 bg-black">
@@ -48,6 +82,7 @@ const App: React.FC = () => {
   return (
     <ErrorBoundary>
       <Router>
+        <RouteRealtimeGate />
         <Layout>
           <Suspense fallback={<LoadingFallback />}>
             <Routes>
@@ -79,6 +114,9 @@ const App: React.FC = () => {
               <Route path="/seller-panel/:id" element={<SellerPanel />} />
               <Route path="/seller-dashboard" element={<Navigate to="/seller-login" replace />} />
               <Route path="/seller-ranking" element={<SellerRanking />} />
+              <Route path="/request-sample" element={<RequestSample />} />
+              <Route path="/wholesale-quote" element={<WholesaleQuote />} />
+              <Route path="/account" element={<Account />} />
 
               {/* Clean Dynamic Multi-Show Routing (e.g. /arslan, /arslan/products) */}
               <Route path="/:showName" element={<Home />} />
@@ -92,6 +130,10 @@ const App: React.FC = () => {
               <Route path="/:showName/category/:categoryName" element={<SearchPage />} />
               <Route path="/:showName/privacy-policy" element={<PrivacyPolicy />} />
               <Route path="/:showName/shipping-policy" element={<ShippingPolicy />} />
+              <Route path="/:showName/request-sample" element={<RequestSample />} />
+              <Route path="/:showName/wholesale-quote" element={<WholesaleQuote />} />
+              <Route path="/:showName/account" element={<Account />} />
+              <Route path="/:showName/track-order" element={<TrackOrder />} />
             </Routes>
           </Suspense>
         </Layout>

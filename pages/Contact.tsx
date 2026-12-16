@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { ADMIN_WHATSAPP } from '../constants';
 import { useStore } from '../context/StoreContext';
+import SEO from '../components/SEO';
 
 const Contact: React.FC = () => {
   const { activeSeller } = useStore();
@@ -36,6 +37,7 @@ Message: ${formState.message}
   if (sent) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center p-4">
+        <SEO title="Inquiry Received" description="Your W-LORD MARKET inquiry has been received." noindex />
         <div className="bg-white p-12 rounded-3xl shadow-2xl text-center max-w-md">
           <div className="text-6xl mb-6">✅</div>
           <h2 className="text-3xl font-black mb-4">INQUIRY RECEIVED</h2>
@@ -55,6 +57,10 @@ Message: ${formState.message}
 
   return (
     <div className="py-20 bg-gray-50">
+      <SEO
+        title="Contact Export & Manufacturing Team"
+        description="Get in touch with the W-LORD MARKET manufacturing and export team for custom team uniforms, bulk pricing, and international shipping details."
+      />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-20">
           

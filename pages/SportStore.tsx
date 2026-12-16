@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ADMIN_WHATSAPP } from '../constants';
 import { getWhatsAppLink } from '../services/routingUtils';
+import SEO from '../components/SEO';
 
 const SportStore: React.FC = () => {
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
@@ -364,6 +365,10 @@ const SportStore: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-white font-sans text-gray-900">
+      <SEO
+        title="Custom Sportswear Gallery & Sport Store"
+        description="Browse custom sportswear designs, sublimated team uniforms, soccer kits, basketball jerseys, and athletic apparel manufactured by W-LORD MARKET."
+      />
       {/* Sticky WhatsApp Button */}
       <motion.button
         initial={{ scale: 0 }}

@@ -1,5 +1,5 @@
 
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef, startTransition } from 'react';
 import { 
   Product, CartItem, SaleRecord, Customer, Currency, Language, 
   CurrencyCode, LanguageCode, SellerInfo, AppNotification,
@@ -25,7 +25,25 @@ import {
   QueryDocumentSnapshot,
   DocumentData
 } from 'firebase/firestore';
+import { onAuthStateChanged, User } from 'firebase/auth';
 import { db, auth, validateConnection } from '../services/firebase';
+import { syncOrderTrackingDocs, triggerOrderReceivedEmail } from '../services/orderTrackingService';
+import { loadUserCart, syncTrackedCart } from '../services/abandonedCartService';
+import { incrementCustomerOrderFlag } from '../services/couponService';
+import {
+  captureCustomerReferralFromUrl,
+  clearStoredCustomerReferral,
+  isCustomerReferralCodeFormat
+} from '../services/referralService';
+import { getVariantAvailability } from '../services/inventoryService';
+
+export interface RealtimeCollectionFlags {
+  products?: boolean;
+  sales?: boolean;
+  sellers?: boolean;
+  notifications?: boolean;
+  sellerFinancials?: boolean;
+}
 
 const getSafeTime = (datePosted: any): number => {
   if (!datePosted) return 0;
@@ -132,7 +150,40 @@ export const sanitizeProduct = (docId: string, data: Record<string, any>): Produ
     imageAlt: data.imageAlt || data.name,
     badges: Array.isArray(data.badges) ? data.badges : ['New'],
     tags: Array.isArray(data.tags) ? data.tags : [normalizedCat, data.name],
-    ratingCount: Number(data.ratingCount) || 0
+    ratingCount: Number(data.ratingCount) || 0,
+    sku: typeof data.sku === 'string' && data.sku.trim() ? data.sku.trim() : undefined,
+    lowStockThreshold:
+      typeof data.lowStockThreshold === 'number' && !isNaN(data.lowStockThreshold) && data.lowStockThreshold >= 0
+        ? Math.floor(data.lowStockThreshold)
+        : undefined,
+    trackInventory: typeof data.trackInventory === 'boolean' ? data.trackInventory : undefined,
+    variants: Array.isArray(data.variants)
+      ? data.variants
+          .filter((v: any) => v && typeof v === 'object')
+          .map((v: any) => ({
+            id: String(v.id || `${v.size || 'Standard'}__${v.color || 'Default'}`),
+            size: String(v.size || 'Standard'),
+            color: String(v.color || 'Default'),
+            sku: typeof v.sku === 'string' ? v.sku.trim() : '',
+            stock: Math.max(0, Math.floor(Number(v.stock) || 0)),
+            lowStockThreshold:
+              typeof v.lowStockThreshold === 'number' && !isNaN(v.lowStockThreshold) && v.lowStockThreshold >= 0
+                ? Math.floor(v.lowStockThreshold)
+                : undefined,
+            priceOverride:
+              typeof v.priceOverride === 'number' && !isNaN(v.priceOverride) && v.priceOverride >= 0
+                ? v.priceOverride
+                : undefined
+          }))
+      : undefined,
+    brand: typeof data.brand === 'string' && data.brand.trim() ? data.brand.trim() : undefined,
+    gtin: typeof data.gtin === 'string' && data.gtin.trim() ? data.gtin.trim() : undefined,
+    mpn: typeof data.mpn === 'string' && data.mpn.trim() ? data.mpn.trim() : undefined,
+    condition:
+      data.condition === 'new' || data.condition === 'refurbished' || data.condition === 'used'
+        ? data.condition
+        : undefined,
+    updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined
   };
 };
 
@@ -164,6 +215,10 @@ interface StoreContextType {
   customers: Customer[];
   activeShowName: string | null;
   referralCode: string | null;
+  customerReferralCode: string | null;
+  clearCustomerReferralCode: () => void;
+  currentUser: User | null;
+  cartUpdatedAt: string;
   activeSeller: SellerInfo | null;
   sellers: SellerInfo[];
   currency: Currency;
@@ -208,6 +263,7 @@ interface StoreContextType {
     pendingPayout: number;
     isEligibleForPayout: boolean;
   };
+  enableRealtimeCollections: (flags: RealtimeCollectionFlags) => void;
 }
 
 const getInitialCart = (): CartItem[] => {
@@ -238,136 +294,326 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [sellerEarnings, setSellerEarnings] = useState<SellerEarningRecord[]>([]);
   const [sellerPayouts, setSellerPayouts] = useState<SellerPayoutRecord[]>([]);
+  const [currentUser, setCurrentUser] = useState<User | null>(auth.currentUser);
+  const [customerReferralCode, setCustomerReferralCode] = useState<string | null>(null);
+  const [cartUpdatedAt, setCartUpdatedAt] = useState<string>(() => new Date().toISOString());
+  const hydratedUserCartUidRef = useRef<string | null>(null);
   
-  const [isProductsLoading, setIsProductsLoading] = useState(true);
+  const [isProductsLoading, setIsProductsLoading] = useState(() => products.length === 0);
   const [lastVisible, setLastVisible] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
   const [hasMoreProducts, setHasMoreProducts] = useState(true);
+  const [realtimeFlags, setRealtimeFlags] = useState<RealtimeCollectionFlags>({});
+  const realtimeFlagsRef = useRef<RealtimeCollectionFlags>({});
 
-  // Real-time synchronization with Firestore
-  useEffect(() => {
-    validateConnection();
-    
-    // Request notification permission safely (prevent iOS Safari crash)
-    if (typeof window !== 'undefined' && 'Notification' in window) {
-      try {
-        if (Notification.permission === 'default') {
-          Notification.requestPermission().catch(() => {});
-        }
-      } catch (e) {
-        // Safe fallback for iOS Safari
+  const enableRealtimeCollections = useCallback((flags: RealtimeCollectionFlags) => {
+    const prev = realtimeFlagsRef.current;
+    let changed = false;
+    const next: RealtimeCollectionFlags = { ...prev };
+    (Object.keys(flags) as Array<keyof RealtimeCollectionFlags>).forEach((key) => {
+      if (flags[key] && !prev[key]) {
+        next[key] = true;
+        changed = true;
       }
+    });
+    if (changed) {
+      realtimeFlagsRef.current = next;
+      setRealtimeFlags(next);
     }
+  }, []);
 
-    const q = query(collection(db, 'products')); 
-    const unsubscribeProducts = onSnapshot(q, (snapshot) => {
-      const dbProducts = snapshot.docs.map(doc => sanitizeProduct(doc.id, doc.data()));
-      
-      // Sort products by post date descending
-      dbProducts.sort((a, b) => getSafeTime(b.datePosted) - getSafeTime(a.datePosted));
+  const applyProductRecords = useCallback((records: Array<{ id: string; data: Record<string, any> }>) => {
+    const dbProducts = records.map((r) => sanitizeProduct(r.id, r.data));
+    dbProducts.sort((a, b) => getSafeTime(b.datePosted) - getSafeTime(a.datePosted));
 
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem('cached_firestore_products', JSON.stringify(dbProducts));
-        } catch (e) {
-          console.warn("Failed to update cached products:", e);
+    const dbIds = new Set(dbProducts.map((p) => p.id));
+    const combined = [...dbProducts, ...normalizedStaticProducts.filter((p) => !dbIds.has(p.id))];
+
+    startTransition(() => {
+      setProducts((prev) => {
+        if (prev.length === combined.length) {
+          let identical = true;
+          for (let i = 0; i < prev.length; i++) {
+            const a = prev[i];
+            const b = combined[i];
+            if (
+              a.id !== b.id ||
+              a.price !== b.price ||
+              a.stock !== b.stock ||
+              a.name !== b.name ||
+              a.updatedAt !== b.updatedAt ||
+              a.trackInventory !== b.trackInventory ||
+              a.sku !== b.sku ||
+              (a.variants?.length || 0) !== (b.variants?.length || 0)
+            ) {
+              identical = false;
+              break;
+            }
+          }
+          if (identical) return prev;
         }
-      }
-
-      // Merge Firestore products with static PRODUCTS but deduplicate by ID
-      const dbIds = new Set(dbProducts.map(p => p.id));
-      const combined = [...dbProducts, ...normalizedStaticProducts.filter(p => !dbIds.has(p.id))];
-      
-      console.log(`[StoreContext Sync] Total hardcoded products loaded: ${normalizedStaticProducts.length}`);
-      console.log(`[StoreContext Sync] Total Firestore products loaded: ${dbProducts.length}`);
-      console.log(`[StoreContext Sync] Total merged products: ${combined.length}`);
-
-      setProducts(combined);
+        return combined;
+      });
       setHasMoreProducts(false);
-      setIsProductsLoading(false);
-    }, (error) => {
-      console.warn("Products sync operating in local offline mode:", error.message);
       setIsProductsLoading(false);
     });
 
+    if (typeof window !== 'undefined') {
+      const writeCache = () => {
+        try {
+          localStorage.setItem('cached_firestore_products', JSON.stringify(dbProducts));
+        } catch (e) {
+          console.warn('Failed to update cached products:', e);
+        }
+      };
+      const win = window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
+      if (typeof win.requestIdleCallback === 'function') {
+        win.requestIdleCallback(writeCache, { timeout: 3000 });
+      } else {
+        window.setTimeout(writeCache, 1500);
+      }
+    }
+  }, []);
+
+  const applyFirestoreProducts = useCallback(
+    (docs: Array<{ id: string; data: () => Record<string, any> }>) => {
+      applyProductRecords(docs.map((d) => ({ id: d.id, data: d.data() })));
+    },
+    [applyProductRecords]
+  );
+
+  // Public visitors fetch the short-cached gzipped /api/catalog JSON (falling back to getDocs)
+  // to avoid decoding 3MB+ Firestore WebChannel frames on initial load; Admin/Seller upgrade to live onSnapshot.
+  useEffect(() => {
+    validateConnection();
+    const q = query(collection(db, 'products'));
+
+    if (realtimeFlags.products) {
+      const unsubscribeProducts = onSnapshot(
+        q,
+        (snapshot) => applyFirestoreProducts(snapshot.docs),
+        (error) => {
+          console.warn('Products sync operating in local offline mode:', error.message);
+          setIsProductsLoading(false);
+        }
+      );
+      return () => unsubscribeProducts();
+    }
+
+    let active = true;
+    const loadPublicCatalog = async () => {
+      try {
+        const res = await fetch('/api/catalog', { headers: { Accept: 'application/json' } });
+        if (res.ok) {
+          const json = (await res.json()) as { products?: Array<Record<string, any>> };
+          if (active && Array.isArray(json?.products)) {
+            applyProductRecords(
+              json.products
+                .filter((p) => p && typeof p === 'object' && typeof p.id === 'string')
+                .map((p) => ({ id: p.id, data: p }))
+            );
+            return;
+          }
+        }
+      } catch {
+        // Fall through to direct Firestore read
+      }
+
+      try {
+        const snapshot = await getDocs(q);
+        if (active) applyFirestoreProducts(snapshot.docs);
+      } catch (error: any) {
+        console.warn('Products sync operating in local offline mode:', error?.message || error);
+        if (active) setIsProductsLoading(false);
+      }
+    };
+
+    if (typeof window === 'undefined') {
+      loadPublicCatalog();
+      return () => {
+        active = false;
+      };
+    }
+
+    const needsImmediateSync = /^#\/([^/]+\/)?(products\/|cart|checkout)/i.test(window.location.hash || '');
+    if (needsImmediateSync) {
+      loadPublicCatalog();
+      return () => {
+        active = false;
+      };
+    }
+
+    const win = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let idleId: number | null = null;
+    let timeoutId: number | null = null;
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(() => {
+        timeoutId = window.setTimeout(loadPublicCatalog, 1000);
+      }, { timeout: 2500 });
+    } else {
+      timeoutId = window.setTimeout(loadPublicCatalog, 1800);
+    }
+
+    return () => {
+      active = false;
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+    };
+  }, [realtimeFlags.products, applyFirestoreProducts, applyProductRecords]);
+
+  // On-demand sales subscription (activated for Admin, Seller Panel, Account)
+  useEffect(() => {
+    if (!realtimeFlags.sales) return;
     const unsubscribeSales = onSnapshot(
-      query(collection(db, 'sales'), orderBy('date', 'desc')), 
+      query(collection(db, 'sales'), orderBy('date', 'desc')),
       (snapshot) => {
-        const salesList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as SaleRecord));
+        const salesList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as SaleRecord));
         setSales(salesList);
       },
-      (error) => console.warn("Sales access restricted:", error.message)
+      (error) => console.warn('Sales access restricted:', error.message)
     );
+    return () => unsubscribeSales();
+  }, [realtimeFlags.sales]);
 
+  // On-demand sellers subscription (activated for partner storefronts, referrals, Admin, Seller pages)
+  useEffect(() => {
+    if (!realtimeFlags.sellers) return;
     const unsubscribeSellers = onSnapshot(
-      collection(db, 'sellers'), 
+      collection(db, 'sellers'),
       (snapshot) => {
-        const sellerList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as SellerInfo));
+        const sellerList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as SellerInfo));
         if (sellerList.length === 0) {
           const userEmail = auth.currentUser?.email;
           if (userEmail && ADMIN_EMAILS.includes(userEmail)) {
             const batch = writeBatch(db);
-            SELLERS.forEach(s => {
+            SELLERS.forEach((s) => {
               const docRef = doc(db, 'sellers', s.id);
               batch.set(docRef, s);
             });
-            batch.commit().catch(err => console.warn("Failed to bootstrap sellers:", err));
+            batch.commit().catch((err) => console.warn('Failed to bootstrap sellers:', err));
           }
         } else {
           setSellers(sellerList);
         }
       },
-      (error) => console.warn("Sellers sync operating in local offline mode:", error.message)
+      (error) => console.warn('Sellers sync operating in local offline mode:', error.message)
     );
+    return () => unsubscribeSellers();
+  }, [realtimeFlags.sellers]);
 
+  // On-demand notifications subscription (activated for Admin & Seller Panel)
+  useEffect(() => {
+    if (!realtimeFlags.notifications) return;
     const unsubscribeNotifications = onSnapshot(
       query(collection(db, 'notifications'), orderBy('timestamp', 'desc'), limit(50)),
       (snapshot) => {
-        const notifList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as AppNotification));
-        
-        const newItems = snapshot.docChanges().filter(change => change.type === 'added');
-        if (newItems.length > 0 && !snapshot.metadata.fromCache) {
-          newItems.forEach(change => {
+        const notifList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as AppNotification));
+        const newItems = snapshot.docChanges().filter((change) => change.type === 'added');
+        if (
+          newItems.length > 0 &&
+          !snapshot.metadata.fromCache &&
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
+          newItems.forEach((change) => {
             const data = change.doc.data();
-            if (Notification.permission === 'granted') {
+            try {
               new Notification(data.title, { body: data.message });
+            } catch {
+              // Ignore restricted browser notification environments
             }
           });
         }
         setNotifications(notifList);
       },
-      (error) => console.warn("Notifications sync error:", error)
+      (error) => console.warn('Notifications sync error:', error)
     );
+    return () => unsubscribeNotifications();
+  }, [realtimeFlags.notifications]);
 
+  // On-demand seller financials subscriptions (activated for Admin & Seller Panel)
+  useEffect(() => {
+    if (!realtimeFlags.sellerFinancials) return;
     const unsubscribeEarnings = onSnapshot(
       query(collection(db, 'sellerEarnings'), orderBy('createdAt', 'desc')),
       (snapshot) => {
-        const earningsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as SellerEarningRecord));
+        const earningsList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as SellerEarningRecord));
         setSellerEarnings(earningsList);
       },
-      (error) => console.warn("Seller earnings sync error:", error.message)
+      (error) => console.warn('Seller earnings sync error:', error.message)
     );
-
     const unsubscribePayouts = onSnapshot(
       query(collection(db, 'sellerPayouts'), orderBy('createdAt', 'desc')),
       (snapshot) => {
-        const payoutsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as SellerPayoutRecord));
+        const payoutsList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as SellerPayoutRecord));
         setSellerPayouts(payoutsList);
       },
-      (error) => console.warn("Seller payouts sync error:", error.message)
+      (error) => console.warn('Seller payouts sync error:', error.message)
     );
-    
     return () => {
-      unsubscribeProducts();
-      unsubscribeSales();
-      unsubscribeSellers();
-      unsubscribeNotifications();
       unsubscribeEarnings();
       unsubscribePayouts();
     };
+  }, [realtimeFlags.sellerFinancials]);
+
+  // Track Firebase Auth user state
+  useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      setCurrentUser(firebaseUser);
+      if (!firebaseUser) {
+        hydratedUserCartUidRef.current = null;
+      }
+    });
+    return () => unsubscribeAuth();
   }, []);
+
+  // Merge saved user cart on sign-in
+  useEffect(() => {
+    if (!currentUser || hydratedUserCartUidRef.current === currentUser.uid) return;
+    hydratedUserCartUidRef.current = currentUser.uid;
+    loadUserCart(currentUser.uid)
+      .then((savedItems) => {
+        if (!savedItems || savedItems.length === 0) return;
+        setCart((prev) => {
+          const merged = [...prev];
+          for (const item of savedItems) {
+            const exists = merged.some(
+              (c) =>
+                c.id === item.productId &&
+                (c.selectedSize || 'Standard') === (item.size || 'Standard') &&
+                (c.selectedColor || 'Default') === (item.color || 'Default')
+            );
+            if (!exists && item.productId) {
+              merged.push({
+                id: item.productId,
+                name: item.name || 'Item',
+                category: item.category || 'general',
+                description: '',
+                image: item.image || 'https://picsum.photos/seed/product/400/400',
+                price: Number(item.price || 0),
+                rating: 5,
+                stock: 100,
+                datePosted: new Date().toISOString(),
+                quantity: Math.max(1, Number(item.quantity || 1)),
+                selectedSize: item.size || 'Standard',
+                selectedColor: item.color || 'Default'
+              });
+            }
+          }
+          return merged;
+        });
+      })
+      .catch(() => {});
+  }, [currentUser]);
 
   // Persist cart to localStorage
   useEffect(() => {
+    setCartUpdatedAt(new Date().toISOString());
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('wl_market_cart', JSON.stringify(cart));
@@ -376,6 +622,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
   }, [cart]);
+
+  // Debounced sync of active cart to Firestore (userCarts + abandonedCarts)
+  useEffect(() => {
+    if (cart.length === 0) return;
+    const timer = window.setTimeout(() => {
+      syncTrackedCart({
+        uid: currentUser?.uid || null,
+        cart,
+        customerEmail: currentUser?.email || '',
+        customerName: currentUser?.displayName || ''
+      }).catch(() => {});
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [cart, currentUser]);
 
   const unreadNotificationsCount = useMemo(() => {
     return notifications.filter(n => !n.isRead).length;
@@ -567,6 +827,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const detected = detectShowName();
     if (detected) setActiveShowName(detected);
     
+    const capturedCustomerRef = captureCustomerReferralFromUrl();
+    if (capturedCustomerRef) setCustomerReferralCode(capturedCustomerRef);
+
+    const handleHashChange = () => {
+      const nextCustomerRef = captureCustomerReferralFromUrl();
+      if (nextCustomerRef) setCustomerReferralCode(nextCustomerRef);
+    };
+    window.addEventListener('hashchange', handleHashChange);
+
     const urlParams = new URLSearchParams(window.location.search);
     const ref = urlParams.get('ref');
     const sellerParam = urlParams.get('seller');
@@ -574,12 +843,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (sellerParam) {
       setReferralCode(sellerParam);
       sessionStorage.setItem('referralCode', sellerParam);
-    } else if (ref) {
+    } else if (ref && !isCustomerReferralCodeFormat(ref)) {
       setReferralCode(ref);
       sessionStorage.setItem('referralCode', ref);
     } else {
       const storedRef = sessionStorage.getItem('referralCode');
-      if (storedRef) setReferralCode(storedRef);
+      if (storedRef && !isCustomerReferralCodeFormat(storedRef)) {
+        setReferralCode(storedRef);
+      }
     }
     
     const browserLang = navigator.language.split('-')[0];
@@ -592,11 +863,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     else if (locale.includes('AE')) setCurrency('AED');
     else if (locale.includes('DE') || locale.includes('FR') || locale.includes('ES')) setCurrency('EUR');
     else setCurrency('USD');
+
+    return () => {
+      window.removeEventListener('hashchange', handleHashChange);
+    };
+  }, []);
+
+  const clearCustomerReferralCode = useCallback(() => {
+    clearStoredCustomerReferral();
+    setCustomerReferralCode(null);
   }, []);
 
   useEffect(() => {
     const sellerId = referralCode || activeShowName;
     if (sellerId) {
+      enableRealtimeCollections({ sellers: true });
       const found = sellers.find(s => s.showName.toLowerCase() === sellerId.toLowerCase());
       if (found) {
         setActiveSeller(found);
@@ -606,7 +887,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } else {
       setActiveSeller(null);
     }
-  }, [activeShowName, referralCode, sellers]);
+  }, [activeShowName, referralCode, sellers, enableRealtimeCollections]);
 
   const setCurrency = (code: CurrencyCode) => {
     const found = CURRENCIES.find(c => c.code === code);
@@ -694,17 +975,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       console.warn("addToCart called with invalid product:", product);
       return;
     }
-    const safeQty = Math.max(1, Number(quantity) || 1);
+    const safeQty = Math.max(1, Math.floor(Number(quantity) || 1));
     const size = selectedSize || product.sizes?.[0] || 'Standard';
     const color = selectedColor || product.colors?.[0] || 'Default';
-    const safePrice = typeof product.price === 'number' && !isNaN(product.price) ? product.price : 0;
+    const liveProduct = products.find((p) => p.id === product.id) || product;
+    const availability = getVariantAvailability(liveProduct, size, color);
+    if (availability.tracked && availability.available <= 0) {
+      return;
+    }
+
+    const safePrice = typeof availability.price === 'number' && !isNaN(availability.price)
+      ? availability.price
+      : (typeof product.price === 'number' && !isNaN(product.price) ? product.price : 0);
     const safeProduct: Product = {
-      ...product,
+      ...liveProduct,
       price: safePrice,
-      image: product.image || (Array.isArray(product.images) && product.images[0]) || 'https://picsum.photos/seed/product/400/400',
-      sizes: Array.isArray(product.sizes) && product.sizes.length > 0 ? product.sizes : ['Standard'],
-      colors: Array.isArray(product.colors) && product.colors.length > 0 ? product.colors : ['Default'],
-      sellerId: product.sellerId || 'seller-1'
+      image: liveProduct.image || (Array.isArray(liveProduct.images) && liveProduct.images[0]) || 'https://picsum.photos/seed/product/400/400',
+      sizes: Array.isArray(liveProduct.sizes) && liveProduct.sizes.length > 0 ? liveProduct.sizes : ['Standard'],
+      colors: Array.isArray(liveProduct.colors) && liveProduct.colors.length > 0 ? liveProduct.colors : ['Default'],
+      sellerId: liveProduct.sellerId || 'seller-1'
     };
 
     setCart(prev => {
@@ -712,13 +1001,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         item.id === safeProduct.id && item.selectedSize === size && item.selectedColor === color
       );
       if (exists) {
+        const requested = exists.quantity + safeQty;
+        const clamped = availability.tracked ? Math.min(requested, availability.available) : requested;
         return prev.map(item => 
           (item.id === safeProduct.id && item.selectedSize === size && item.selectedColor === color) 
-          ? { ...item, quantity: item.quantity + safeQty } 
+          ? { ...item, quantity: Math.max(1, clamped) } 
           : item
         );
       }
-      return [...prev, { ...safeProduct, quantity: safeQty, selectedSize: size, selectedColor: color }];
+      const initialQty = availability.tracked ? Math.min(safeQty, availability.available) : safeQty;
+      return [...prev, { ...safeProduct, quantity: Math.max(1, initialQty), selectedSize: size, selectedColor: color }];
     });
   };
 
@@ -761,18 +1053,33 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         price: p.price || 0,
         quantity: p.quantity || 1,
         size: p.size || 'Standard',
-        color: p.color || 'Default'
+        color: p.color || 'Default',
+        category: p.category || ''
       }));
 
+      const now = new Date().toISOString();
       const confirmationNumber =
         newSale.orderConfirmationNumber || `WL-${docRef.id.slice(-6).toUpperCase()}`;
+      const initialPaymentStatus = newSale.paymentStatus || 'Pending';
 
       const saleData: SaleRecord = {
         ...newSale,
         id: docRef.id,
         orderConfirmationNumber: confirmationNumber,
-        date: new Date().toISOString(),
+        date: now,
+        updatedAt: now,
         status: newSale.status || 'Pending Payment',
+        paymentStatus: initialPaymentStatus,
+        latestCustomerNote: 'Order received. Awaiting payment instructions and verification.',
+        statusHistory: [
+          {
+            status: 'Order Received',
+            paymentStatus: initialPaymentStatus,
+            timestamp: now,
+            note: 'Order received. Awaiting payment instructions and verification.'
+          }
+        ],
+        customerUid: newSale.customerUid || auth.currentUser?.uid || '',
         customerName: newSale.customerName || '',
         customerPhone: newSale.customerPhone || '',
         customerEmail: newSale.customerEmail || 'N/A',
@@ -783,14 +1090,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         amount: newSale.amount || 0,
         subtotal: typeof newSale.subtotal === 'number' ? newSale.subtotal : undefined,
         shippingAmount: typeof newSale.shippingAmount === 'number' ? newSale.shippingAmount : undefined,
+        couponCode: newSale.couponCode || '',
+        couponDiscount: typeof newSale.couponDiscount === 'number' ? newSale.couponDiscount : 0,
+        customerReferralCode: newSale.customerReferralCode || '',
         sellerId: newSale.sellerId || 'admin',
         sellerShopName: newSale.sellerShopName || 'Main Admin',
         products: safeProducts
       };
 
       const cleanSaleData = sanitizeFirestoreData(saleData);
-      console.log("FINAL ORDER DATA:", cleanSaleData);
       await setDoc(docRef, cleanSaleData);
+
+      // Sync hashed order tracking lookup docs before triggering order_received email
+      await syncOrderTrackingDocs(saleData).catch((e) =>
+        console.warn('Order tracking sync warning:', e)
+      );
+      incrementCustomerOrderFlag(saleData.customerEmail).catch(() => {});
+      triggerOrderReceivedEmail(saleData).catch(() => {});
       
       const productSummary = saleData.products?.map(p => `${p.name} x${p.quantity}`).join(', ') || 'Items';
       const sellerInfo = saleData.sellerShopName ? `[${saleData.sellerShopName}]` : '[Main Admin]';
@@ -887,10 +1203,39 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const updateSaleStatus = async (id: string, status: SaleRecord['status']) => {
     try {
       const docRef = doc(db, 'sales', id);
-      await updateDoc(docRef, { status });
+      const existingSale = sales.find(s => s.id === id);
+      const now = new Date().toISOString();
+      const prevHistory = Array.isArray(existingSale?.statusHistory) ? existingSale.statusHistory : [];
+      const currentPaymentStatus = existingSale?.paymentStatus || 'Pending';
+      const nextHistory = [
+        ...prevHistory,
+        {
+          status,
+          paymentStatus: currentPaymentStatus,
+          timestamp: now,
+          updatedBy: auth.currentUser?.email || 'admin'
+        }
+      ].slice(-100);
+
+      // Never automatically overwrite paymentStatus to Confirmed
+      await updateDoc(docRef, {
+        status,
+        updatedAt: now,
+        latestCustomerNote: `Status updated to ${status}`,
+        statusHistory: nextHistory
+      });
+
+      if (existingSale) {
+        syncOrderTrackingDocs({
+          ...existingSale,
+          status,
+          updatedAt: now,
+          latestCustomerNote: `Status updated to ${status}`,
+          statusHistory: nextHistory
+        }).catch(() => {});
+      }
 
       // Synchronize Seller Panel via real-time notification
-      const existingSale = sales.find(s => s.id === id);
       if (existingSale && existingSale.sellerId && existingSale.sellerId !== 'admin' && existingSale.sellerId !== 'Direct') {
         await addNotification({
           type: 'New Order',
@@ -1060,14 +1405,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   return (
     <StoreContext.Provider value={{ 
-      products, cart, sales, customers, activeShowName, referralCode, activeSeller, sellers,
+      products, cart, sales, customers, activeShowName, referralCode,
+      customerReferralCode, clearCustomerReferralCode, currentUser, cartUpdatedAt,
+      activeSeller, sellers,
       notifications, unreadNotificationsCount, sellerEarnings, sellerPayouts, normalizeCategory,
       currency, language, quickViewProduct, isProductsLoading, hasMoreProducts,
       setCurrency, setLanguage, setQuickViewProduct, formatPrice,
       addProduct, updateProduct, deleteProduct, addToCart, removeFromCart, clearCart,
       addSale, addSeller, updateSeller, deleteSeller, updateSaleStatus, deleteSale, archiveSale, loadMoreProducts, searchProducts,
       addNotification, markNotificationAsRead,
-      addSellerEarning, addSellerPayout, reverseSellerPayout, resetSellerBalance, getSellerFinancials
+      addSellerEarning, addSellerPayout, reverseSellerPayout, resetSellerBalance, getSellerFinancials,
+      enableRealtimeCollections
     }}>
       {children}
     </StoreContext.Provider>

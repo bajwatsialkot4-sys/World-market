@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
 import { BLOG_POSTS } from '../constants';
 import { Calendar, User, ArrowRight } from 'lucide-react';
+import SEO from '../components/SEO';
 
 const Blog: React.FC = () => {
   const { language } = useStore();
@@ -28,6 +29,10 @@ const Blog: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-24">
+      <SEO
+        title="Blog & Sportswear Insights"
+        description="Read industry insights, manufacturing guides, sizing tips, and news from W-LORD MARKET, your global factory-direct sportswear marketplace."
+      />
       <div className="bg-gray-900 text-white py-24 px-4">
         <div className="max-w-4xl mx-auto text-center">
           <h1 className="text-5xl md:text-7xl font-black italic uppercase tracking-tighter mb-6">

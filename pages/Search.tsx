@@ -5,6 +5,7 @@ import { useStore } from '../context/StoreContext';
 import { CATEGORIES } from '../constants';
 import { Search as SearchIcon, Filter, Grid, List as ListIcon, Star, ArrowRight, ShoppingBag, TrendingUp, Truck, Globe } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import SEO from '../components/SEO';
 
 const getSafeTime = (datePosted: any): number => {
   if (!datePosted) return 0;
@@ -165,6 +166,23 @@ const Search: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-white">
+      <SEO
+        title={
+          query
+            ? `Search: ${query}`
+            : filters.selectedCategory && filters.selectedCategory !== 'All'
+              ? `${filters.selectedCategory} Sportswear & Apparel`
+              : 'Search Catalog'
+        }
+        description={
+          query
+            ? `Search results for "${query}" across W-LORD MARKET factory-direct sportswear, custom uniforms, and apparel.`
+            : filters.selectedCategory && filters.selectedCategory !== 'All'
+              ? `Explore factory-direct ${filters.selectedCategory} products on W-LORD MARKET with worldwide shipping and free shipping on orders over $100.`
+              : 'Search W-LORD MARKET factory-direct sportswear, hoodies, jackets, tracksuits, and custom athletic uniforms.'
+        }
+        noindex={Boolean(query.trim())}
+      />
       {/* Search Result Summary info */}
       <div className="bg-white border-b border-gray-200 py-3 mb-4 hidden md:block">
         <div className="max-w-[1600px] mx-auto px-6 flex justify-between items-center text-sm">

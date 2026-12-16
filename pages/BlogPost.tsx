@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
 import { BLOG_POSTS } from '../constants';
 import { Calendar, User, ArrowLeft, Tag, ShoppingCart, Star, Eye } from 'lucide-react';
+import SEO, { getSiteOrigin } from '../components/SEO';
+import { BRAND_LOGO_ORIGINAL_URL } from '../utils/imageOptimization';
 
 const BlogPost: React.FC = () => {
   const { slug } = useParams();
@@ -29,6 +31,48 @@ const BlogPost: React.FC = () => {
 
   const post = BLOG_POSTS.find(p => p.slug === slug);
 
+  const articleJsonLd = useMemo(() => {
+    if (!post) return undefined;
+    const origin = getSiteOrigin();
+    const articleUrl = origin ? `${origin}/blog/${post.slug}` : undefined;
+    const parsedDate = post.date ? new Date(post.date) : null;
+    const isoDate = parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : undefined;
+    return [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'BlogPosting',
+        headline: post.title,
+        description: post.excerpt,
+        image: post.image || BRAND_LOGO_ORIGINAL_URL,
+        author: {
+          '@type': 'Person',
+          name: post.author || 'W-LORD MARKET Editorial'
+        },
+        publisher: {
+          '@type': 'Organization',
+          name: 'W-LORD MARKET',
+          logo: {
+            '@type': 'ImageObject',
+            url: BRAND_LOGO_ORIGINAL_URL
+          }
+        },
+        ...(isoDate ? { datePublished: isoDate, dateModified: isoDate } : {}),
+        ...(articleUrl ? { mainEntityOfPage: { '@type': 'WebPage', '@id': articleUrl } } : {}),
+        articleSection: post.category,
+        keywords: Array.isArray(post.tags) ? post.tags.join(', ') : undefined
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: origin ? `${origin}/` : '/' },
+          { '@type': 'ListItem', position: 2, name: 'Blog', item: origin ? `${origin}/blog` : '/blog' },
+          { '@type': 'ListItem', position: 3, name: post.title, ...(articleUrl ? { item: articleUrl } : {}) }
+        ]
+      }
+    ];
+  }, [post]);
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-white pb-24">
@@ -54,6 +98,7 @@ const BlogPost: React.FC = () => {
   if (!post) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center p-8 bg-gray-50">
+        <SEO title="Post Not Found" description="The requested blog article could not be located on W-LORD MARKET." noindex />
         <h2 className="text-3xl font-black italic uppercase mb-4">Post Not Found</h2>
         <p className="text-gray-500 mb-8">The requested blog article could not be located.</p>
         <Link to="/blog" className="px-6 py-3 bg-blue-600 text-white rounded-xl font-black uppercase text-xs tracking-widest shadow-lg">
@@ -68,6 +113,15 @@ const BlogPost: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-white pb-24">
+      <SEO
+        title={post.title}
+        description={post.excerpt}
+        image={post.image}
+        ogType="article"
+        author={post.author}
+        keywords={post.tags}
+        jsonLd={articleJsonLd}
+      />
       <div className="max-w-4xl mx-auto px-4 py-24">
         <Link to="/blog" className="inline-flex items-center gap-2 text-blue-600 font-black uppercase text-xs tracking-widest mb-12 hover:-translate-x-2 transition-transform">
           <ArrowLeft size={16} />

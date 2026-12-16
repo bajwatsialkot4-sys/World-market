@@ -1,6 +1,7 @@
 import React from 'react';
 import { useStore } from '../../context/StoreContext';
 import { useTranslation } from '../../src/translations';
+import SEO from '../../components/SEO';
 
 const Terms: React.FC = () => {
   const { language } = useStore();
@@ -8,6 +9,10 @@ const Terms: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 py-24 px-4">
+      <SEO
+        title="Terms & Conditions"
+        description="Read the W-LORD MARKET Terms and Conditions covering platform usage, product listings, pricing, intellectual property, and buyer-seller responsibilities."
+      />
       <div className="max-w-4xl mx-auto bg-white p-12 md:p-20 rounded-[4rem] shadow-2xl shadow-blue-600/5 border border-gray-100">
         <h1 className="text-4xl md:text-6xl font-black italic uppercase tracking-tighter mb-12">
           Terms & <span className="text-blue-600 underline">Conditions</span>

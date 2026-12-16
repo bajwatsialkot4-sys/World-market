@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useStore } from '../../context/StoreContext';
 import { useTranslation } from '../../src/translations';
 import { MessageCircle, Mail, Clock, Send, CheckCircle, MapPin, Phone } from 'lucide-react';
+import SEO from '../../components/SEO';
 
 const ContactUs: React.FC = () => {
   const { language } = useStore();
@@ -15,6 +16,10 @@ const ContactUs: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 py-24 px-4">
+      <SEO
+        title="Contact Us"
+        description="Contact W-LORD MARKET customer support via email, WhatsApp, or our contact form for order assistance, custom sample requests, and wholesale inquiries."
+      />
       <div className="max-w-7xl mx-auto">
         <div className="text-center mb-24">
           <h1 className="text-5xl md:text-8xl font-black italic uppercase tracking-tighter mb-8 leading-none">

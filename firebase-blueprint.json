@@ -16,8 +16,18 @@
         "rating": { "type": "number" },
         "reviews": { "type": "integer" },
         "badges": { "type": "array", "items": { "type": "string" } },
+        "stock": { "type": "integer", "description": "Total available product stock quantity" },
+        "sku": { "type": "string", "maxLength": 80, "description": "Unique product SKU code" },
+        "lowStockThreshold": { "type": "integer", "description": "Threshold below which low-stock warnings trigger" },
+        "trackInventory": { "type": "boolean", "description": "Whether inventory limits are enforced for this product" },
+        "variants": { "type": "array", "description": "Per-size and per-color variant stock and SKU entries" },
+        "brand": { "type": "string", "maxLength": 120 },
+        "gtin": { "type": "string", "maxLength": 60 },
+        "mpn": { "type": "string", "maxLength": 80 },
+        "condition": { "type": "string", "enum": ["new", "refurbished", "used"] },
         "manualViews": { "type": "integer", "description": "Manual product view count configured by Admin" },
-        "datePosted": { "type": "string", "format": "date-time" }
+        "datePosted": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "price", "category", "image"]
     },
@@ -50,9 +60,22 @@
         "customerZip": { "type": "string" },
         "amount": { "type": "number" },
         "date": { "type": "string", "format": "date-time" },
-        "status": { "type": "string", "enum": ["Processing", "Shipped", "Delivered", "Cancelled", "Pending Payment", "Confirmed"] },
+        "status": { "type": "string", "enum": ["Order Received", "Payment Pending", "Payment Confirmed", "Processing", "Production", "Ready to Ship", "Shipped", "Out for Delivery", "Delivered", "Cancelled", "Refunded", "On Hold", "New Order", "Pending Payment", "Confirmed", "Completed"] },
+        "paymentStatus": { "type": "string", "enum": ["Pending", "Confirmed", "Failed", "Refunded"] },
+        "couponCode": { "type": "string" },
+        "couponDiscount": { "type": "number" },
+        "customerReferralCode": { "type": "string" },
+        "shippingCarrier": { "type": "string" },
+        "trackingNumber": { "type": "string" },
+        "trackingUrl": { "type": "string" },
+        "estimatedDeliveryDate": { "type": "string" },
+        "requiresProduction": { "type": "boolean" },
         "sellerId": { "type": "string" },
-        "sellerShopName": { "type": "string" }
+        "sellerShopName": { "type": "string" },
+        "inventoryDeducted": { "type": "boolean", "description": "True only after stock was deducted on confirmed payment" },
+        "inventoryDeductedAt": { "type": "string", "format": "date-time" },
+        "inventoryRestoredAt": { "type": "string", "format": "date-time" },
+        "inventoryDeductionNote": { "type": "string", "maxLength": 500 }
       },
       "required": ["customerName", "amount", "status", "customerCity", "customerCountry", "customerZip"]
     },
@@ -94,7 +117,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string" },
-        "type": { "type": "string", "enum": ["New Order", "New Seller", "Payment Request", "Stock Alert", "Payout Paid"] },
+        "type": { "type": "string", "enum": ["New Order", "New Seller", "Payment Request", "Stock Alert", "Payout Paid", "Sample Request", "Wholesale Quote"] },
         "title": { "type": "string" },
         "message": { "type": "string" },
         "targetId": { "type": "string" },
@@ -139,6 +162,261 @@
         "createdByAdminEmail": { "type": "string" }
       },
       "required": ["sellerId", "amount", "payoutDate", "paymentMethod", "status", "createdAt", "createdByAdminEmail"]
+    },
+    "InquiryAttachment": {
+      "title": "Inquiry Design Attachment",
+      "description": "Private uploaded logo or design reference file stored in an admin-only subcollection",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "mimeType": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp", "application/pdf"] },
+        "size": { "type": "integer" },
+        "dataUrl": { "type": "string", "maxLength": 780000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "mimeType", "size", "dataUrl", "createdAt"]
+    },
+    "SampleRequest": {
+      "title": "Custom Sample Request",
+      "description": "Customer inquiry requesting a custom product sample prior to bulk purchase",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "requestNumber": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "country": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "whatsappNumber": { "type": "string", "maxLength": 40 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "productCategory": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "size": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "color": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "fabricPreference": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "sampleQuantity": { "type": "integer" },
+        "instructions": { "type": "string", "maxLength": 2000 },
+        "designReferenceUrl": { "type": "string", "maxLength": 500 },
+        "attachments": { "type": "array" },
+        "status": { "type": "string", "enum": ["New", "Under Review", "Quote Sent", "Approved", "Rejected", "Completed"] },
+        "sourceSellerId": { "type": "string", "maxLength": 128 },
+        "sourceSellerShop": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "adminNotes": { "type": "string", "maxLength": 4000 },
+        "proposedPrice": { "type": "number" },
+        "quoteCurrency": { "type": "string", "enum": ["USD", "EUR", "GBP", "AED", "CAD", "AUD", "PKR"] },
+        "quotationNotes": { "type": "string", "maxLength": 4000 },
+        "reviewedBy": { "type": "string", "maxLength": 160 },
+        "quotedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requestNumber", "customerName", "customerEmail", "country", "productName", "productCategory", "size", "color", "fabricPreference", "sampleQuantity", "status", "attachments", "createdAt", "updatedAt"]
+    },
+    "WholesaleQuote": {
+      "title": "Wholesale Quote Request",
+      "description": "Bulk wholesale inquiry submitted by international buyers, retailers, or brands",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "quoteNumber": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "contactEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "country": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "whatsappNumber": { "type": "string", "maxLength": 40 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "productCategory": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "estimatedQuantity": { "type": "integer" },
+        "sizeBreakdown": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "colorPreferences": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fabricPreference": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "brandingRequirements": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "targetBudgetPerPiece": { "type": "number" },
+        "budgetCurrency": { "type": "string", "enum": ["USD", "EUR", "GBP", "AED", "CAD", "AUD", "PKR"] },
+        "deliveryTimeframe": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "additionalRequirements": { "type": "string", "maxLength": 2000 },
+        "designReferenceUrl": { "type": "string", "maxLength": 500 },
+        "attachments": { "type": "array" },
+        "status": { "type": "string", "enum": ["New", "Under Review", "Quote Sent", "Approved", "Rejected", "Completed"] },
+        "sourceSellerId": { "type": "string", "maxLength": 128 },
+        "sourceSellerShop": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "adminNotes": { "type": "string", "maxLength": 4000 },
+        "quotedPricePerPiece": { "type": "number" },
+        "estimatedTotalPrice": { "type": "number" },
+        "quoteCurrency": { "type": "string", "enum": ["USD", "EUR", "GBP", "AED", "CAD", "AUD", "PKR"] },
+        "quotationNotes": { "type": "string", "maxLength": 4000 },
+        "reviewedBy": { "type": "string", "maxLength": 160 },
+        "quotedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "quoteNumber", "customerName", "contactEmail", "country", "productName", "productCategory", "estimatedQuantity", "sizeBreakdown", "colorPreferences", "fabricPreference", "brandingRequirements", "budgetCurrency", "deliveryTimeframe", "status", "attachments", "createdAt", "updatedAt"]
+    },
+    "OrderTracking": {
+      "title": "Order Tracking Snapshot",
+      "description": "Sanitized customer-facing order tracking record keyed by SHA-256(orderKey|email) without private PII",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderConfirmationNumber": { "type": "string", "maxLength": 64 },
+        "customerFirstName": { "type": "string", "maxLength": 60 },
+        "orderDate": { "type": "string" },
+        "products": { "type": "array" },
+        "totalQuantity": { "type": "integer" },
+        "amount": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["Pending", "Confirmed", "Failed", "Refunded"] },
+        "status": { "type": "string" },
+        "requiresProduction": { "type": "boolean" },
+        "shippingCarrier": { "type": "string", "maxLength": 120 },
+        "trackingNumber": { "type": "string", "maxLength": 120 },
+        "trackingUrl": { "type": "string", "maxLength": 600 },
+        "estimatedDeliveryDate": { "type": "string", "maxLength": 60 },
+        "shippingDestination": { "type": "string", "maxLength": 200 },
+        "latestUpdate": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string" },
+        "statusHistory": { "type": "array" }
+      },
+      "required": ["orderId", "orderDate", "products", "totalQuantity", "amount", "paymentStatus", "status", "updatedAt"]
+    },
+    "EmailLog": {
+      "title": "Email Notification Log",
+      "description": "Delivery status, timestamp, and retry metadata for automated emails",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "type": "string", "enum": ["order_event", "abandoned_cart", "test"] },
+        "orderId": { "type": "string" },
+        "cartId": { "type": "string" },
+        "event": { "type": "string" },
+        "recipientEmail": { "type": "string" },
+        "subject": { "type": "string" },
+        "status": { "type": "string", "enum": ["sent", "failed", "not_configured", "skipped_duplicate"] },
+        "provider": { "type": "string" },
+        "attempts": { "type": "integer" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "kind", "event", "recipientEmail", "status", "attempts", "createdAt", "updatedAt"]
+    },
+    "TrackedCart": {
+      "title": "Tracked Shopping Cart",
+      "description": "Active, abandoned, or recovered cart snapshot for abandoned cart recovery",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "customerType": { "type": "string", "enum": ["user", "guest"] },
+        "customerUid": { "type": "string" },
+        "customerEmail": { "type": "string" },
+        "customerName": { "type": "string" },
+        "reminderConsent": { "type": "boolean" },
+        "items": { "type": "array" },
+        "itemCount": { "type": "integer" },
+        "cartValue": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "recovered", "dismissed"] },
+        "reminderCount": { "type": "integer" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "customerType", "reminderConsent", "items", "itemCount", "cartValue", "status", "reminderCount", "updatedAt"]
+    },
+    "Coupon": {
+      "title": "Discount Coupon",
+      "description": "Promotional discount coupon configured by Admin",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "discountType": { "type": "string", "enum": ["percentage", "fixed"] },
+        "discountValue": { "type": "number" },
+        "minOrderValue": { "type": "number" },
+        "maxDiscountAmount": { "type": "number" },
+        "maxTotalUses": { "type": "integer" },
+        "perCustomerLimit": { "type": "integer" },
+        "firstOrderOnly": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "usedCount": { "type": "integer" },
+        "totalDiscountGiven": { "type": "number" }
+      },
+      "required": ["code", "discountType", "discountValue", "isActive", "usedCount"]
+    },
+    "CustomerProfile": {
+      "title": "Customer Profile",
+      "description": "Signed-in customer profile holding referral code and approved reward balances",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "referralCode": { "type": "string" },
+        "rewardBalance": { "type": "number" },
+        "totalEarned": { "type": "number" },
+        "totalReferrals": { "type": "integer" },
+        "approvedReferrals": { "type": "integer" }
+      },
+      "required": ["uid", "email", "referralCode", "rewardBalance", "totalEarned"]
+    },
+    "Referral": {
+      "title": "Customer Referral Record",
+      "description": "Referral attribution linked to an order awaiting admin review and approval",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "orderId": { "type": "string" },
+        "referralCode": { "type": "string" },
+        "referrerUid": { "type": "string" },
+        "referredEmailMasked": { "type": "string" },
+        "orderAmount": { "type": "number" },
+        "rewardAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "revoked"] }
+      },
+      "required": ["id", "orderId", "referralCode", "referrerUid", "orderAmount", "rewardAmount", "status"]
+    },
+    "InventoryLog": {
+      "title": "Inventory Change Log",
+      "description": "Immutable audit trail of stock quantity changes for products and variants",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 200 },
+        "variantId": { "type": "string", "maxLength": 128 },
+        "sku": { "type": "string", "maxLength": 80 },
+        "size": { "type": "string", "maxLength": 60 },
+        "color": { "type": "string", "maxLength": 80 },
+        "previousStock": { "type": "integer" },
+        "newStock": { "type": "integer" },
+        "delta": { "type": "integer" },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "manual_adjustment",
+            "restock",
+            "order_confirmed",
+            "order_cancelled_restore",
+            "order_refunded_restore",
+            "csv_import",
+            "damage_or_loss",
+            "initial_setup"
+          ]
+        },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "productName", "variantId", "sku", "size", "color", "previousStock", "newStock", "delta", "reason", "orderId", "note", "createdBy", "createdAt"]
+    },
+    "SkuIndex": {
+      "title": "SKU Uniqueness Index",
+      "description": "Admin-managed lookup mapping normalized unique SKU keys to product and variant IDs",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "maxLength": 80 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 200 },
+        "variantId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sku", "productId", "productName", "variantId", "updatedAt"]
     }
   },
   "firestore": {
@@ -165,6 +443,82 @@
     "/notifications/{notificationId}": {
       "schema": "Notification",
       "description": "Real-time system notifications"
+    },
+    "/sampleRequests/{requestId}": {
+      "schema": "SampleRequest",
+      "description": "Private customer custom sample requests (guest write-only, verified admin read/update/delete)"
+    },
+    "/sampleRequests/{requestId}/attachments/{attachmentId}": {
+      "schema": "InquiryAttachment",
+      "description": "Private uploaded logo/design files for custom sample requests (atomic batch create, verified admin read/delete)"
+    },
+    "/wholesaleQuotes/{quoteId}": {
+      "schema": "WholesaleQuote",
+      "description": "Private customer wholesale quote requests (guest write-only, verified admin read/update/delete)"
+    },
+    "/wholesaleQuotes/{quoteId}/attachments/{attachmentId}": {
+      "schema": "InquiryAttachment",
+      "description": "Private uploaded design/reference files for wholesale quote requests (atomic batch create, verified admin read/delete)"
+    },
+    "/orderTracking/{lookupHash}": {
+      "schema": "OrderTracking",
+      "description": "Hash-keyed sanitized order tracking snapshots (get by exact SHA-256 hash only, list disabled)"
+    },
+    "/emailLogs/{logId}": {
+      "schema": "EmailLog",
+      "description": "Admin-only email delivery logs and retry records"
+    },
+    "/abandonedCarts/{cartId}": {
+      "schema": "TrackedCart",
+      "description": "Tracked customer and guest carts for abandoned cart recovery (admin list, owner get, write-only guest upsert)"
+    },
+    "/userCarts/{uid}": {
+      "schema": "TrackedCart",
+      "description": "Owner-only cross-device saved cart for signed-in customers"
+    },
+    "/coupons/{code}": {
+      "schema": "Coupon",
+      "description": "Discount coupons (admin CRUD/list, single-code get for validation, guarded +1 usage increment)"
+    },
+    "/couponUsage/{usageId}": {
+      "schema": "Coupon",
+      "description": "Non-PII per-customer coupon usage counter keyed by CODE_sha256(email)"
+    },
+    "/couponRedemptions/{orderId}": {
+      "schema": "Coupon",
+      "description": "Admin-only coupon redemption audit log (one per order)"
+    },
+    "/customerOrderFlags/{emailHash}": {
+      "schema": "CustomerProfile",
+      "description": "Non-PII order count flag keyed by sha256(email) for first-order coupon eligibility"
+    },
+    "/customerProfiles/{uid}": {
+      "schema": "CustomerProfile",
+      "description": "Signed-in customer profile and referral reward balances (owner read, admin reward updates)"
+    },
+    "/referralCodes/{code}": {
+      "schema": "CustomerProfile",
+      "description": "Public non-PII lookup from customer referral code to referrer UID and first name"
+    },
+    "/referrals/{referralId}": {
+      "schema": "Referral",
+      "description": "Referral attributions keyed by orderId (referrer reads own masked records, admin approves/rejects/revokes)"
+    },
+    "/referralTransactions/{txId}": {
+      "schema": "Referral",
+      "description": "Immutable referral reward credit/reversal ledger"
+    },
+    "/appSettings/{settingId}": {
+      "schema": "Referral",
+      "description": "Application configuration documents (abandonedCart admin-only; referral public-read rule summary, admin write)"
+    },
+    "/inventoryLogs/{logId}": {
+      "schema": "InventoryLog",
+      "description": "Immutable admin-only inventory change history and stock adjustment audit logs"
+    },
+    "/skuIndex/{skuKey}": {
+      "schema": "SkuIndex",
+      "description": "Admin-only SKU uniqueness index keyed by normalized uppercase SKU"
     }
   }
 }

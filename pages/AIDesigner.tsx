@@ -1,6 +1,7 @@
 
 import React, { useState } from 'react';
 import { generateDesignConcept, generateUniformPreview } from '../services/geminiService';
+import SEO from '../components/SEO';
 
 const AIDesigner: React.FC = () => {
   const [prompt, setPrompt] = useState('');
@@ -28,6 +29,10 @@ const AIDesigner: React.FC = () => {
 
   return (
     <div className="min-h-screen py-12 bg-gray-900 text-white">
+      <SEO
+        title="AI Uniform Design Lab"
+        description="Create custom sports uniform concepts and visual previews with the W-LORD MARKET AI Design Lab before requesting samples or bulk manufacturing."
+      />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-16 items-start">
           

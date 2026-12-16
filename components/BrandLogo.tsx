@@ -1,30 +1,36 @@
-
 import React from 'react';
-import { motion } from 'motion/react';
+import {
+  BRAND_LOGO_ORIGINAL_URL,
+  handleImageError,
+  optimizeImageUrl
+} from '../utils/imageOptimization';
 
 interface BrandLogoProps {
   className?: string;
   showTagline?: boolean;
 }
 
-const BrandLogo: React.FC<BrandLogoProps> = ({ className = "", showTagline = true }) => {
+const OPTIMIZED_LOGO_URL = optimizeImageUrl(BRAND_LOGO_ORIGINAL_URL, {
+  width: 128,
+  quality: 'auto:good'
+});
+
+const BrandLogo: React.FC<BrandLogoProps> = ({ className = '', showTagline = true }) => {
   return (
     <div className={`flex items-center gap-3 ${className}`}>
-      {/* Logo Icon: New Image Logo */}
-      <motion.div 
-        initial={{ scale: 0.8, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        className="relative w-12 h-12 md:w-14 md:h-14 flex-shrink-0"
-      >
-        <img 
-          src="https://res.cloudinary.com/kyjntlkg/image/upload/v1795928357/file_000000004c4082308cacdb15f0698c0e_1.jpg" 
-          alt="W-LORD MARKET Logo" 
+      <div className="relative w-12 h-12 md:w-14 md:h-14 flex-shrink-0">
+        <img
+          src={OPTIMIZED_LOGO_URL}
+          alt="W-LORD MARKET Logo"
+          width={56}
+          height={56}
+          decoding="async"
           className="w-full h-full object-contain"
           referrerPolicy="no-referrer"
+          onError={(e) => handleImageError(e, BRAND_LOGO_ORIGINAL_URL)}
         />
-      </motion.div>
+      </div>
 
-      {/* Brand Text */}
       <div className="flex flex-col leading-none">
         <div className="flex items-baseline gap-1">
           <span className="text-2xl md:text-3xl font-black italic tracking-tighter text-white">W-</span>

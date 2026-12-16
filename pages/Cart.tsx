@@ -1,23 +1,71 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
-import { SaleRecord } from '../types';
+import { CouponValidationResult, SaleRecord } from '../types';
 import { ADMIN_WHATSAPP } from '../constants';
+import SEO from '../components/SEO';
+import { getVariantAvailability } from '../services/inventoryService';
 import { getWhatsAppLink } from '../services/routingUtils';
-import { AlertCircle, RefreshCw, ShoppingBag, CheckCircle2, Mail, Truck } from 'lucide-react';
+import {
+  normalizeCouponCode,
+  redeemCouponForOrder,
+  validateCouponWithBackend
+} from '../services/couponService';
+import { markCartRecovered, syncTrackedCart } from '../services/abandonedCartService';
+import {
+  isCustomerReferralCodeFormat,
+  lookupReferralCode,
+  recordReferralAttribution
+} from '../services/referralService';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Gift,
+  Loader2,
+  Mail,
+  Package,
+  RefreshCw,
+  ShoppingBag,
+  Tag,
+  Truck,
+  X
+} from 'lucide-react';
 
 const PAYMENT_INSTRUCTIONS_TEXT =
   'After placing your order, our team will review your order and send payment instructions and a secure payment link to your registered email address. Your order will be processed after payment is successfully confirmed.';
 
 const Cart: React.FC = () => {
   const navigate = useNavigate();
-  const { cart, removeFromCart, clearCart, activeShowName, referralCode, activeSeller, addSale } = useStore();
+  const {
+    products,
+    cart,
+    removeFromCart,
+    clearCart,
+    activeShowName,
+    referralCode,
+    customerReferralCode,
+    clearCustomerReferralCode,
+    currentUser,
+    activeSeller,
+    addSale
+  } = useStore();
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [cartError, setCartError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<SaleRecord | null>(null);
   const [pendingWhatsappUrl, setPendingWhatsappUrl] = useState<string | null>(null);
+  const [reminderConsent, setReminderConsent] = useState(false);
+
+  // Coupon state
+  const [couponInput, setCouponInput] = useState('');
+  const [couponLoading, setCouponLoading] = useState(false);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [appliedCoupon, setAppliedCoupon] = useState<CouponValidationResult | null>(null);
+
+  // Active customer referral info (display first name if valid and not self)
+  const [referrerFirstName, setReferrerFirstName] = useState<string | null>(null);
+
   const [customerInfo, setCustomerInfo] = useState({
     name: '',
     email: '',
@@ -28,6 +76,40 @@ const Cart: React.FC = () => {
     zipCode: ''
   });
 
+  // Pre-fill name & email when signed in and fields are empty
+  useEffect(() => {
+    if (!currentUser) return;
+    setCustomerInfo((prev) => ({
+      ...prev,
+      name: prev.name || currentUser.displayName || '',
+      email: prev.email || currentUser.email || ''
+    }));
+  }, [currentUser]);
+
+  // Lookup referrer display name for subtle checkout banner
+  useEffect(() => {
+    if (!customerReferralCode) {
+      setReferrerFirstName(null);
+      return;
+    }
+    let active = true;
+    lookupReferralCode(customerReferralCode)
+      .then((docData) => {
+        if (!active) return;
+        if (!docData || (currentUser && docData.referrerUid === currentUser.uid)) {
+          setReferrerFirstName(null);
+        } else {
+          setReferrerFirstName(docData.referrerFirstName || 'a friend');
+        }
+      })
+      .catch(() => {
+        if (active) setReferrerFirstName(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [customerReferralCode, currentUser]);
+
   const safeCart = Array.isArray(cart) ? cart : [];
   const subtotal = safeCart.reduce((acc, item) => {
     const p = typeof item?.price === 'number' && !isNaN(item.price) ? item.price : 0;
@@ -37,7 +119,84 @@ const Cart: React.FC = () => {
 
   // Free shipping automatically when merchandise subtotal is strictly over $100 USD
   const shipping = subtotal > 100 ? 0 : (subtotal > 0 ? 15 : 0);
-  const total = subtotal + shipping;
+  const discountAmount = appliedCoupon?.valid ? Math.min(subtotal, Math.max(0, Number(appliedCoupon.discountAmount || 0))) : 0;
+  const total = Math.max(0, Math.round((subtotal - discountAmount + shipping) * 100) / 100);
+
+  // Re-validate applied coupon when cart subtotal/length changes
+  const appliedCode = appliedCoupon?.couponSummary?.code || '';
+  useEffect(() => {
+    if (!appliedCode || safeCart.length === 0) return;
+    let active = true;
+    validateCouponWithBackend({
+      code: appliedCode,
+      items: safeCart,
+      customerEmail: customerInfo.email.trim() || currentUser?.email || ''
+    })
+      .then((res) => {
+        if (!active) return;
+        if (res.valid) {
+          setAppliedCoupon(res);
+          setCouponError(null);
+        } else {
+          setAppliedCoupon(null);
+          setCouponError(res.error || 'Coupon is no longer valid for the updated cart.');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subtotal, safeCart.length]);
+
+  // Debounced sync of checkout email/name/consent for abandoned cart recovery
+  useEffect(() => {
+    if (!isCheckingOut || safeCart.length === 0) return;
+    const timer = window.setTimeout(() => {
+      syncTrackedCart({
+        uid: currentUser?.uid || null,
+        cart: safeCart,
+        customerEmail: customerInfo.email.trim() || currentUser?.email || '',
+        customerName: customerInfo.name.trim() || currentUser?.displayName || '',
+        reminderConsent
+      }).catch(() => {});
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [isCheckingOut, customerInfo.email, customerInfo.name, reminderConsent, safeCart, currentUser]);
+
+  const handleApplyCoupon = async () => {
+    const clean = normalizeCouponCode(couponInput);
+    if (!clean) {
+      setCouponError('Please enter a coupon code.');
+      return;
+    }
+    setCouponLoading(true);
+    setCouponError(null);
+    try {
+      const result = await validateCouponWithBackend({
+        code: clean,
+        items: safeCart,
+        customerEmail: customerInfo.email.trim() || currentUser?.email || ''
+      });
+      if (result.valid) {
+        setAppliedCoupon(result);
+        setCouponInput(clean);
+      } else {
+        setAppliedCoupon(null);
+        setCouponError(result.error || 'Invalid coupon code.');
+      }
+    } catch {
+      setCouponError('Could not validate coupon right now. Please try again.');
+    } finally {
+      setCouponLoading(false);
+    }
+  };
+
+  const handleRemoveCoupon = () => {
+    setAppliedCoupon(null);
+    setCouponError(null);
+    setCouponInput('');
+  };
 
   const getProductLink = (id: string) => {
     if (activeShowName && !['cart', 'checkout', 'search', 'category'].includes(activeShowName)) {
@@ -52,11 +211,53 @@ const Cart: React.FC = () => {
     setSubmitError(null);
 
     const urlParams = new URLSearchParams(window.location.search);
-    const referralFromUrl = urlParams.get('seller') || urlParams.get('ref');
-    const shopName = referralFromUrl || (activeSeller ? activeSeller.showName : (activeShowName && !activeShowName.includes('?') ? activeShowName : "Main Store"));
-    const sellerCode = referralCode || (activeSeller ? activeSeller.id : (referralFromUrl || "Direct"));
+    const rawRefParam = urlParams.get('ref');
+    const sellerRefFromUrl = urlParams.get('seller') || (rawRefParam && !isCustomerReferralCodeFormat(rawRefParam) ? rawRefParam : null);
+    const shopName = sellerRefFromUrl || (activeSeller ? activeSeller.showName : (activeShowName && !activeShowName.includes('?') ? activeShowName : "Main Store"));
+    const sellerCode = referralCode || (activeSeller ? activeSeller.id : (sellerRefFromUrl || "Direct"));
 
     try {
+      // Check live variant/product stock to prevent overselling tracked inventory (stock is NOT deducted until payment is confirmed)
+      for (const item of safeCart) {
+        const liveProduct = products.find((p) => p.id === item.id);
+        if (!liveProduct) continue;
+        const avail = getVariantAvailability(liveProduct, item.selectedSize, item.selectedColor);
+        if (avail.tracked && item.quantity > avail.available) {
+          const variantLabel = [item.selectedSize, item.selectedColor].filter(Boolean).join(' / ');
+          const nameLabel = variantLabel ? `${item.name} (${variantLabel})` : item.name;
+          setSubmitError(
+            avail.available <= 0
+              ? `"${nameLabel}" is currently out of stock. Please remove it from your cart to continue.`
+              : `Only ${avail.available} unit(s) of "${nameLabel}" are currently available. Please update your cart.`
+          );
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
+      // Re-validate coupon against backend with final customer email before saving order
+      let finalCouponCode = '';
+      let finalDiscountAmount = 0;
+      if (appliedCoupon?.valid && appliedCoupon.couponSummary?.code) {
+        const recheck = await validateCouponWithBackend({
+          code: appliedCoupon.couponSummary.code,
+          items: safeCart,
+          customerEmail: customerInfo.email.trim()
+        });
+        if (!recheck.valid) {
+          setAppliedCoupon(null);
+          setCouponError(recheck.error || 'Coupon could not be applied with this email address.');
+          setSubmitError(recheck.error || 'Your coupon is no longer valid. Please review the updated total.');
+          setIsSubmitting(false);
+          return;
+        }
+        finalCouponCode = recheck.couponSummary?.code || appliedCoupon.couponSummary.code;
+        finalDiscountAmount = Math.min(subtotal, Math.max(0, Number(recheck.discountAmount || 0)));
+      }
+
+      const finalTotal = Math.max(0, Math.round((subtotal - finalDiscountAmount + shipping) * 100) / 100);
+      const activeCustomerRef = referrerFirstName && customerReferralCode ? customerReferralCode : '';
+
       const orderData: Omit<SaleRecord, 'id' | 'date'> = {
         products: safeCart.map(item => ({
           productId: item.id,
@@ -64,8 +265,10 @@ const Cart: React.FC = () => {
           price: item.price,
           quantity: item.quantity,
           size: item.selectedSize,
-          color: item.selectedColor
+          color: item.selectedColor,
+          category: item.category
         })),
+        customerUid: currentUser?.uid || '',
         customerName: customerInfo.name.trim(),
         customerPhone: customerInfo.phone.trim(),
         customerEmail: customerInfo.email.trim(),
@@ -75,7 +278,10 @@ const Cart: React.FC = () => {
         customerZip: customerInfo.zipCode.trim(),
         subtotal,
         shippingAmount: shipping,
-        amount: total,
+        couponCode: finalCouponCode,
+        couponDiscount: finalDiscountAmount,
+        customerReferralCode: activeCustomerRef,
+        amount: finalTotal,
         status: 'Pending Payment' as const,
         sellerId: activeSeller?.id || sellerCode,
         sellerShopName: activeSeller?.shopName || activeSeller?.showName || shopName
@@ -86,12 +292,43 @@ const Cart: React.FC = () => {
 
       const confirmationNumber =
         savedOrder.orderConfirmationNumber || `WL-${savedOrder.id.slice(-6).toUpperCase()}`;
+
+      // Atomically record coupon redemption, referral attribution, and mark tracked cart recovered
+      if (finalCouponCode && finalDiscountAmount > 0) {
+        await redeemCouponForOrder({
+          code: finalCouponCode,
+          orderId: savedOrder.id,
+          orderConfirmationNumber: confirmationNumber,
+          customerEmail: savedOrder.customerEmail,
+          subtotal,
+          discountAmount: finalDiscountAmount
+        }).catch((err) => console.warn('Coupon redemption log warning:', err));
+      }
+
+      if (activeCustomerRef) {
+        await recordReferralAttribution({
+          order: savedOrder,
+          referralCode: activeCustomerRef,
+          buyerUid: currentUser?.uid || null
+        }).catch(() => {});
+        clearCustomerReferralCode();
+      }
+
+      await markCartRecovered(currentUser?.uid || null, savedOrder.id).catch(() => {});
+
       const itemsText = savedOrder.products
         .map(
           (item, i) =>
             `${i + 1}. ${item.name} (${item.size || 'Std'}/${item.color || 'Def'}) x${item.quantity} - $${(item.price * item.quantity).toFixed(2)}`
         )
         .join('\n');
+
+      const totalsLines = [`Subtotal: $${subtotal.toFixed(2)}`];
+      if (finalDiscountAmount > 0) {
+        totalsLines.push(`Discount (${finalCouponCode}): -$${finalDiscountAmount.toFixed(2)}`);
+      }
+      totalsLines.push(`Shipping: ${shipping === 0 ? 'FREE ($0.00)' : `$${shipping.toFixed(2)}`}`);
+      totalsLines.push(`Total: $${finalTotal.toFixed(2)}`);
 
       const whatsappMessage = [
         'NEW ORDER - W-LORD MARKET',
@@ -112,15 +349,17 @@ const Cart: React.FC = () => {
         itemsText,
         '',
         '--- TOTALS ---',
-        `Subtotal: $${subtotal.toFixed(2)}`,
-        `Shipping: ${shipping === 0 ? 'FREE ($0.00)' : `$${shipping.toFixed(2)}`}`,
-        `Total: $${total.toFixed(2)}`,
+        ...totalsLines,
         '--------------------------------'
       ].join('\n');
 
       const waLink = getWhatsAppLink(ADMIN_WHATSAPP, whatsappMessage);
       setPendingWhatsappUrl(waLink);
       setConfirmedOrder(savedOrder);
+      setAppliedCoupon(null);
+      setCouponInput('');
+      setCouponError(null);
+      setReminderConsent(false);
       clearCart();
       setIsCheckingOut(false);
     } catch (error: any) {
@@ -134,6 +373,7 @@ const Cart: React.FC = () => {
   if (cartError) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center px-4 bg-gray-50 text-center">
+        <SEO title="Shopping Cart" noindex />
         <div className="w-16 h-16 bg-red-50 text-red-600 rounded-full flex items-center justify-center mb-6">
           <AlertCircle size={36} />
         </div>
@@ -161,12 +401,16 @@ const Cart: React.FC = () => {
 
   if (confirmedOrder) {
     const orderShipping = typeof confirmedOrder.shippingAmount === 'number' ? confirmedOrder.shippingAmount : 0;
+    const orderDiscount = typeof confirmedOrder.couponDiscount === 'number' ? confirmedOrder.couponDiscount : 0;
     const orderSubtotal = typeof confirmedOrder.subtotal === 'number'
       ? confirmedOrder.subtotal
-      : Math.max(0, confirmedOrder.amount - orderShipping);
+      : Math.max(0, confirmedOrder.amount - orderShipping + orderDiscount);
+    const confNumber = confirmedOrder.orderConfirmationNumber || `WL-${confirmedOrder.id.slice(-6).toUpperCase()}`;
+    const trackOrderHref = `/track-order?orderId=${encodeURIComponent(confNumber)}&email=${encodeURIComponent(confirmedOrder.customerEmail || '')}`;
 
     return (
       <div className="bg-gray-50 min-h-screen py-16 px-4">
+        <SEO title="Order Submitted" noindex />
         <div className="max-w-3xl mx-auto bg-white rounded-[2.5rem] shadow-2xl border border-blue-100 p-8 md:p-12 animate-fadeIn">
           <div className="text-center mb-8">
             <div className="w-16 h-16 bg-emerald-500 text-white rounded-2xl flex items-center justify-center mx-auto mb-5 shadow-lg shadow-emerald-500/30">
@@ -180,9 +424,10 @@ const Cart: React.FC = () => {
             </h1>
             <p className="text-xs font-black uppercase tracking-widest text-gray-500 mt-3">
               Confirmation Number:{' '}
-              <span className="text-blue-600 font-mono">
-                {confirmedOrder.orderConfirmationNumber || `WL-${confirmedOrder.id.slice(-6).toUpperCase()}`}
-              </span>
+              <span className="text-blue-600 font-mono">{confNumber}</span>
+            </p>
+            <p className="text-[11px] font-bold text-gray-500 mt-1">
+              Order ID: <span className="font-mono text-gray-800">{confirmedOrder.id}</span>
             </p>
           </div>
 
@@ -210,6 +455,12 @@ const Cart: React.FC = () => {
                 <span>Subtotal</span>
                 <span>${orderSubtotal.toFixed(2)}</span>
               </div>
+              {orderDiscount > 0 && (
+                <div className="flex justify-between font-bold text-emerald-700">
+                  <span>Discount {confirmedOrder.couponCode ? `(${confirmedOrder.couponCode})` : ''}</span>
+                  <span>-${orderDiscount.toFixed(2)}</span>
+                </div>
+              )}
               <div className="flex justify-between font-bold text-gray-600">
                 <span>Shipping</span>
                 <span>{orderShipping === 0 ? 'FREE ($0.00)' : `$${orderShipping.toFixed(2)}`}</span>
@@ -262,6 +513,13 @@ const Cart: React.FC = () => {
               Continue Shopping
             </Link>
             <Link
+              to={trackOrderHref}
+              className="flex-1 bg-blue-600 text-white py-4 rounded-xl font-black text-xs uppercase tracking-widest text-center hover:bg-blue-700 transition-all inline-flex items-center justify-center gap-2"
+            >
+              <Package size={15} />
+              <span>Track This Order</span>
+            </Link>
+            <Link
               to="/"
               className="flex-1 bg-gray-100 text-gray-800 py-4 rounded-xl font-black text-xs uppercase tracking-widest text-center hover:bg-gray-200 transition-all"
             >
@@ -276,6 +534,7 @@ const Cart: React.FC = () => {
   if (safeCart.length === 0) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center px-4 bg-gray-50">
+        <SEO title="Shopping Cart" noindex />
         <div className="text-9xl mb-10 drop-shadow-2xl grayscale">🛒</div>
         <h2 className="text-5xl font-black uppercase italic tracking-tighter mb-4">Your Cart is <span className="text-blue-600 underline">Empty</span></h2>
         <p className="text-gray-400 font-bold uppercase text-xs tracking-[0.2em] mb-10">Start your team's transformation today</p>
@@ -286,6 +545,7 @@ const Cart: React.FC = () => {
 
   return (
     <div className="bg-gray-50 min-h-screen py-16">
+      <SEO title="Shopping Cart & Checkout" noindex />
       <div className="max-w-7xl mx-auto px-4">
         <h1 className="text-5xl font-black italic tracking-tighter uppercase mb-16 underline decoration-blue-600">Shopping <span className="text-blue-600">Cart</span></h1>
         
@@ -325,6 +585,15 @@ const Cart: React.FC = () => {
                       />
                     </div>
                   </div>
+                  <label className="flex items-start gap-2.5 text-xs text-gray-600 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={reminderConsent}
+                      onChange={(e) => setReminderConsent(e.target.checked)}
+                      className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>Send me a reminder email if I leave items in my cart before completing checkout (optional).</span>
+                  </label>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div className="space-y-1">
                       <label className="text-[10px] font-black uppercase text-gray-400 tracking-widest ml-1">Phone Number</label>
@@ -458,6 +727,12 @@ const Cart: React.FC = () => {
                 <span>Subtotal</span>
                 <span>${subtotal.toFixed(2)}</span>
               </div>
+              {discountAmount > 0 && (
+                <div className="flex justify-between text-sm font-bold uppercase tracking-widest text-emerald-400">
+                  <span>Discount ({appliedCoupon?.couponSummary?.code})</span>
+                  <span>-${discountAmount.toFixed(2)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-sm font-bold uppercase tracking-widest text-gray-400">
                 <span>Shipping</span>
                 <span className={shipping === 0 ? 'text-emerald-400' : ''}>
@@ -471,6 +746,72 @@ const Cart: React.FC = () => {
                     {subtotal > 100
                       ? 'Free shipping applied on orders over $100'
                       : 'Free shipping automatically applies on orders over $100'}
+                  </span>
+                </div>
+              )}
+
+              {/* Coupon Code Input */}
+              <div className="pt-4 border-t border-white/10 space-y-2">
+                <label className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-gray-400">
+                  <Tag size={12} /> Coupon Code
+                </label>
+                {appliedCoupon?.valid && appliedCoupon.couponSummary ? (
+                  <div className="flex items-center justify-between gap-2 bg-emerald-500/15 border border-emerald-400/40 rounded-xl px-3.5 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-mono font-black text-emerald-300 truncate">
+                        {appliedCoupon.couponSummary.code} applied
+                      </p>
+                      <p className="text-[10px] text-emerald-200/80">
+                        {appliedCoupon.couponSummary.discountType === 'percentage'
+                          ? `${appliedCoupon.couponSummary.discountValue}% off`
+                          : `$${appliedCoupon.couponSummary.discountValue.toFixed(2)} off`}
+                        {appliedCoupon.requiresEmailCheck ? ' • Verified again with email at checkout' : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRemoveCoupon}
+                      className="p-1 text-emerald-200 hover:text-white rounded-lg"
+                      title="Remove coupon"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={couponInput}
+                      onChange={(e) => {
+                        setCouponInput(e.target.value.toUpperCase());
+                        if (couponError) setCouponError(null);
+                      }}
+                      placeholder="Enter code"
+                      className="flex-1 min-w-0 bg-white/10 border border-white/15 rounded-xl px-3 py-2.5 text-xs font-mono font-bold text-white placeholder:text-gray-500 focus:ring-2 focus:ring-blue-500 outline-none uppercase"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleApplyCoupon}
+                      disabled={couponLoading || !couponInput.trim()}
+                      className="bg-white/15 hover:bg-blue-600 text-white px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-colors disabled:opacity-50 flex items-center gap-1.5"
+                    >
+                      {couponLoading ? <Loader2 size={13} className="animate-spin" /> : 'Apply'}
+                    </button>
+                  </div>
+                )}
+                {couponError && (
+                  <p className="text-[11px] font-semibold text-red-400 flex items-start gap-1.5">
+                    <AlertCircle size={13} className="shrink-0 mt-0.5" />
+                    <span>{couponError}</span>
+                  </p>
+                )}
+              </div>
+
+              {referrerFirstName && customerReferralCode && (
+                <div className="bg-blue-500/15 border border-blue-400/30 rounded-xl px-3.5 py-2.5 text-[11px] text-blue-200 flex items-start gap-2">
+                  <Gift size={14} className="shrink-0 mt-0.5 text-blue-400" />
+                  <span>
+                    Referred by <strong className="text-white">{referrerFirstName}</strong> ({customerReferralCode}).
                   </span>
                 </div>
               )}

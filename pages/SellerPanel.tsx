@@ -9,6 +9,7 @@ import {
 import { useStore } from '../context/StoreContext';
 import { CATEGORIES } from '../constants';
 import { motion, AnimatePresence } from 'motion/react';
+import SEO from '../components/SEO';
 
 const SellerPanel: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -67,6 +68,7 @@ const SellerPanel: React.FC = () => {
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-white">
+        <SEO title="Seller Panel" description="W-LORD MARKET seller partner dashboard." noindex />
         <div className="flex flex-col items-center gap-4">
           <div className="w-16 h-16 border-4 border-black border-t-blue-600 rounded-full animate-spin"></div>
           <p className="text-[10px] font-black uppercase tracking-[0.3em] text-gray-400">Loading Seller Portal</p>
@@ -78,6 +80,7 @@ const SellerPanel: React.FC = () => {
   if (!seller) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 p-6">
+        <SEO title="Seller Panel — Access Denied" description="Seller profile not found." noindex />
         <div className="max-w-md w-full bg-white p-10 rounded-[2.5rem] shadow-xl text-center border border-gray-100">
           <div className="w-20 h-20 bg-red-50 text-red-500 rounded-3xl flex items-center justify-center mx-auto mb-6">
             <AlertCircle size={40} />
@@ -141,6 +144,7 @@ const SellerPanel: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#F8F9FA] flex flex-col font-sans text-gray-900 pb-20">
+      <SEO title="Seller Panel" description="Manage your W-LORD MARKET seller orders, earnings, and notifications." noindex />
       {/* Simple Top Header */}
       <header className="bg-white border-b px-6 py-6 sticky top-0 z-40 shadow-sm flex justify-between items-center">
         <div>

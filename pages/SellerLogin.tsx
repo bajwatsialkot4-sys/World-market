@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
 import { ShieldCheck, LogIn, AlertCircle, UserPlus } from 'lucide-react';
 import { hashPassword } from '../services/authUtils';
+import SEO from '../components/SEO';
 
 const SellerLogin: React.FC = () => {
   const navigate = useNavigate();
@@ -51,6 +52,7 @@ const SellerLogin: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center p-6">
+      <SEO title="Seller Login" description="Sign in to your W-LORD MARKET seller partner panel." noindex />
       <div className="max-w-md w-full bg-white rounded-[3rem] shadow-2xl p-10 border border-gray-100 animate-fadeIn">
         <div className="text-center mb-10">
           <div className="w-16 h-16 bg-blue-600 text-white rounded-3xl flex items-center justify-center mx-auto mb-6 shadow-xl shadow-blue-600/30">

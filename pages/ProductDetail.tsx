@@ -1,7 +1,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import SEO from '../components/SEO';
+import SEO, { getSiteOrigin, JsonLdObject } from '../components/SEO';
 import { useStore, sanitizeProduct } from '../context/StoreContext';
 import { ADMIN_WHATSAPP } from '../constants';
 import { getWhatsAppLink } from '../services/routingUtils';
@@ -9,7 +9,13 @@ import { db } from '../services/firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { Product } from '../types';
 import { ROYAL_BLUE_PUFFER_SAMPLE_REVIEWS } from '../services/sampleReviews';
-import { Star, Truck, ShieldCheck, RotateCcw, MessageCircle, ShoppingCart, ChevronRight, Share2, Heart, CheckCircle2, Eye, Clock, Zap } from 'lucide-react';
+import { getVariantAvailability } from '../services/inventoryService';
+import {
+  buildResponsiveSrcSet,
+  handleImageError,
+  optimizeImageUrl
+} from '../utils/imageOptimization';
+import { Star, Truck, ShieldCheck, RotateCcw, MessageCircle, ShoppingCart, ChevronRight, Share2, Heart, CheckCircle2, Eye, Clock, Zap, Briefcase, Layers } from 'lucide-react';
 
 const ProductDetail: React.FC = () => {
   const { productId, showName: pathShowName } = useParams();
@@ -83,6 +89,138 @@ const ProductDetail: React.FC = () => {
   const [quantity, setQuantity] = useState(1);
   const [isZoomed, setIsZoomed] = useState(false);
   const [visibleSampleCount, setVisibleSampleCount] = useState(20);
+  const [stockNotice, setStockNotice] = useState<string | null>(null);
+  const [isOrdering, setIsOrdering] = useState(false);
+  const [customerInfo, setCustomerInfo] = useState({
+    name: '',
+    phone: '',
+    email: '',
+    address: '',
+    city: '',
+    country: 'United States',
+    zipCode: ''
+  });
+
+  const availability = useMemo(
+    () => getVariantAvailability(product, selectedSize, selectedColor),
+    [product, selectedSize, selectedColor]
+  );
+
+  const isSoldOut = Boolean(product && availability.tracked && availability.available <= 0);
+  const maxSelectableQty = availability.tracked
+    ? Math.max(0, Math.min(availability.available, 30))
+    : 30;
+
+  const galleryImages = useMemo(() => {
+    if (!product) return [];
+    const list = [product.image, ...(Array.isArray(product.images) ? product.images : [])].filter(
+      (u): u is string => typeof u === 'string' && u.trim().length > 0
+    );
+    return Array.from(new Set(list)).slice(0, 7);
+  }, [product]);
+
+  const relatedProducts = useMemo(() => {
+    if (!product) return [];
+    const currentCatNorm = normalizeCategory(product.category || '');
+    return products
+      .filter((p) => {
+        const pCatNorm = normalizeCategory(p.category || '');
+        return pCatNorm === currentCatNorm && p.id !== product.id;
+      })
+      .slice(0, 4);
+  }, [products, product, normalizeCategory]);
+
+  const structuredData = useMemo<JsonLdObject[]>(() => {
+    if (!product) return [];
+    const origin = getSiteOrigin();
+    const productUrl = origin ? `${origin}/products/${encodeURIComponent(product.id)}` : `/products/${product.id}`;
+    const effectivePrice = availability.price > 0 ? availability.price : Number(product.price) || 0;
+    const isInStock = !availability.tracked || availability.available > 0;
+    const validImages = galleryImages.filter((u) => /^https?:\/\//i.test(u));
+
+    const productSchema: JsonLdObject = {
+      '@context': 'https://schema.org',
+      '@type': 'Product',
+      name: product.name,
+      description: (product.description || product.name).replace(/\s+/g, ' ').trim(),
+      image: validImages.length > 0 ? validImages : undefined,
+      sku: availability.sku || product.sku || product.id,
+      mpn: product.mpn || availability.sku || product.sku || undefined,
+      gtin: product.gtin || undefined,
+      category: product.category,
+      brand: {
+        '@type': 'Brand',
+        name: product.brand || (activeSeller ? activeSeller.shopName : 'W-LORD MARKET')
+      },
+      offers: {
+        '@type': 'Offer',
+        url: productUrl,
+        priceCurrency: 'USD',
+        price: effectivePrice.toFixed(2),
+        itemCondition:
+          product.condition === 'used'
+            ? 'https://schema.org/UsedCondition'
+            : product.condition === 'refurbished'
+              ? 'https://schema.org/RefurbishedCondition'
+              : 'https://schema.org/NewCondition',
+        availability: isInStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+        seller: {
+          '@type': 'Organization',
+          name: activeSeller ? activeSeller.shopName : 'W-LORD MARKET'
+        }
+      }
+    };
+
+    // Only emit aggregateRating from real persisted customer reviews (never illustrative sample reviews)
+    const realReviews = Array.isArray(product.reviews) ? product.reviews : [];
+    if (realReviews.length > 0) {
+      const avg =
+        realReviews.reduce((sum, r) => sum + Math.min(5, Math.max(1, Number(r.rating || 5))), 0) /
+        realReviews.length;
+      productSchema.aggregateRating = {
+        '@type': 'AggregateRating',
+        ratingValue: avg.toFixed(1),
+        reviewCount: realReviews.length,
+        bestRating: '5',
+        worstRating: '1'
+      };
+    }
+
+    const breadcrumbSchema: JsonLdObject = {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        {
+          '@type': 'ListItem',
+          position: 1,
+          name: 'Home',
+          item: origin ? `${origin}/` : '/'
+        },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: 'Products',
+          item: origin ? `${origin}/products` : '/products'
+        },
+        {
+          '@type': 'ListItem',
+          position: 3,
+          name: product.category || 'Catalog',
+          item: origin
+            ? `${origin}/#/search?category=${encodeURIComponent(product.category || '')}`
+            : `/#/search?category=${encodeURIComponent(product.category || '')}`
+        },
+        {
+          '@type': 'ListItem',
+          position: 4,
+          name: product.name,
+          item: productUrl
+        }
+      ]
+    };
+
+    return [productSchema, breadcrumbSchema];
+  }, [product, availability, galleryImages, activeSeller]);
 
   // Directly fetch product document if deep-linked and not in local products state yet
   useEffect(() => {
@@ -127,9 +265,21 @@ const ProductDetail: React.FC = () => {
       setSelectedImage(product.image || '');
       setSelectedSize(product.sizes?.[0] || '');
       setSelectedColor(product.colors?.[0] || '');
+      setQuantity(1);
+      setStockNotice(null);
       setVisibleSampleCount(20);
     }
   }, [product?.id]);
+
+  // Keep selected quantity within live available variant/product stock
+  useEffect(() => {
+    if (!availability.tracked) return;
+    if (availability.available <= 0) {
+      setQuantity(1);
+    } else if (quantity > availability.available) {
+      setQuantity(availability.available);
+    }
+  }, [availability.tracked, availability.available, quantity]);
 
   if (!product) {
     if (isProductsLoading || isDirectLoading) {
@@ -162,26 +312,20 @@ const ProductDetail: React.FC = () => {
 
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center px-4">
+        <SEO title="Product Not Found" noindex />
         <h2 className="text-3xl font-black uppercase italic tracking-tighter mb-4">Product Not Found</h2>
         <Link to="/products" className="bg-black text-white px-8 py-3 rounded-full font-black text-xs uppercase tracking-widest">Back to Catalog</Link>
       </div>
     );
   }
 
-  const [isOrdering, setIsOrdering] = useState(false);
-  const [customerInfo, setCustomerInfo] = useState({
-    name: '',
-    phone: '',
-    email: '',
-    address: '',
-    city: '',
-    country: 'United States',
-    zipCode: ''
-  });
-
   const handleWhatsAppOrder = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    
+    if (isSoldOut) {
+      setStockNotice('This item or selected variant is currently out of stock.');
+      return;
+    }
+
     if (!isOrdering) {
       setIsOrdering(true);
       return;
@@ -244,18 +388,15 @@ Secure international payment confirmation.`;
   };
 
   const handleAddToCart = () => {
-    addToCart(product, quantity, selectedSize, selectedColor);
-    // Optional: show a toast or redirect to cart
-    // navigate('/cart');
+    if (isSoldOut) {
+      setStockNotice('This item or selected variant is currently out of stock.');
+      return;
+    }
+    const safeQty = availability.tracked ? Math.min(quantity, availability.available) : quantity;
+    addToCart(product, safeQty, selectedSize, selectedColor);
+    setStockNotice(`Added ${safeQty} to your cart.`);
+    window.setTimeout(() => setStockNotice(null), 3000);
   };
-
-  const relatedProducts = useMemo(() => {
-    const currentCatNorm = normalizeCategory(product.category || '');
-    return products.filter(p => {
-      const pCatNorm = normalizeCategory(p.category || '');
-      return pCatNorm === currentCatNorm && p.id !== product.id;
-    }).slice(0, 4);
-  }, [products, product.category, product.id, normalizeCategory]);
 
   const getLink = (to: string) => {
     if (showName) {
@@ -265,13 +406,25 @@ Secure international payment confirmation.`;
     return to;
   };
 
+  const isSampleWholesaleEligible = normalizeCategory(product.category || '') !== 'books';
+  const sampleQuery = new URLSearchParams();
+  sampleQuery.set('productId', product.id);
+  if (selectedSize) sampleQuery.set('size', selectedSize);
+  if (selectedColor) sampleQuery.set('color', selectedColor);
+
+  const wholesaleQuery = new URLSearchParams();
+  wholesaleQuery.set('productId', product.id);
+  if (selectedColor) wholesaleQuery.set('color', selectedColor);
+
   return (
     <div className="bg-white min-h-screen pb-20">
-      <SEO 
+      <SEO
         title={product.metaTitle || product.name}
         description={product.metaDescription || product.description}
         image={product.image}
+        ogType="product"
         keywords={[product.category, 'factory direct', 'wholesale', product.name, ...(product.metaKeywords?.split(',') || [])]}
+        jsonLd={structuredData}
       />
       {/* Breadcrumbs */}
       <div className="bg-white">
@@ -290,20 +443,42 @@ Secure international payment confirmation.`;
           {/* Left: Image Gallery (5 cols) */}
           <div className="lg:col-span-5 flex flex-col-reverse lg:flex-row gap-4">
             <div className="flex lg:flex-col gap-2 w-full lg:w-20">
-                  {[product.image, ...(product.images || [])].slice(0, 7).map((img, i) => (
-                    <button 
-                      key={i}
+                  {galleryImages.map((img, i) => (
+                    <button
+                      key={`${img}-${i}`}
+                      type="button"
+                      aria-label={`View image ${i + 1} of ${product.name}`}
                       onMouseEnter={() => setSelectedImage(img)}
+                      onClick={() => setSelectedImage(img)}
                       className={`aspect-square w-12 lg:w-full rounded border-2 transition-all p-1 ${selectedImage === img ? 'border-[#e77600] shadow-[0_0_3px_2px_rgba(228,121,17,0.5)]' : 'border-gray-200 hover:border-[#e77600]'}`}
                     >
-                      <img src={img} alt="" className="w-full h-full object-contain mix-blend-multiply" />
+                      <img
+                        src={optimizeImageUrl(img, { width: 160, quality: 'auto:good' })}
+                        width={72}
+                        height={72}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => handleImageError(e, img)}
+                        className="w-full h-full object-contain mix-blend-multiply"
+                      />
                     </button>
                   ))}
             </div>
             <div className="flex-grow aspect-square bg-white flex items-center justify-center p-4">
-               <img 
-                 src={selectedImage} 
-                 alt={product.name} 
+               <img
+                 src={optimizeImageUrl(selectedImage || product.image, { width: 900, quality: 'auto:good' })}
+                 srcSet={buildResponsiveSrcSet(selectedImage || product.image, [480, 800, 1200], 'auto:good')}
+                 sizes="(max-width: 1024px) 95vw, 42vw"
+                 width={600}
+                 height={600}
+                 loading="eager"
+                 decoding="async"
+                 fetchPriority="high"
+                 referrerPolicy="no-referrer"
+                 onError={(e) => handleImageError(e, selectedImage || product.image)}
+                 alt={product.imageAlt || product.name}
                  className="max-w-full max-h-full object-contain mix-blend-multiply"
                />
             </div>
@@ -378,6 +553,12 @@ Secure international payment confirmation.`;
                  <span>{selectedColor || 'N/A'}</span>
                  <span className="font-bold text-gray-900">Material</span>
                  <span>{product.fabric || 'Cotton Blend'}</span>
+                 {availability.sku && (
+                   <>
+                     <span className="font-bold text-gray-900">SKU</span>
+                     <span className="font-mono text-xs text-gray-700">{availability.sku}</span>
+                   </>
+                 )}
               </div>
 
               {/* Variant Selectors */}
@@ -447,34 +628,74 @@ Secure international payment confirmation.`;
                 </div>
               </div>
 
-              <div className={`text-lg font-medium ${product.stock > 0 ? 'text-[#007600]' : 'text-red-600'}`}>
-                {product.stock > 0 ? 'In Stock' : 'Out of Stock'}
+              <div className={`text-lg font-medium ${isSoldOut ? 'text-red-600' : availability.tracked && availability.available <= availability.threshold ? 'text-amber-700' : 'text-[#007600]'}`}>
+                {isSoldOut
+                  ? 'Out of Stock'
+                  : availability.tracked && availability.available <= availability.threshold
+                    ? `Only ${availability.available} left in stock`
+                    : 'In Stock'}
               </div>
 
               <div className="space-y-3">
-                 <select 
-                   value={quantity} 
+                 <select
+                   aria-label="Quantity"
+                   value={quantity}
+                   disabled={isSoldOut}
                    onChange={(e) => setQuantity(Number(e.target.value))}
-                   className="w-full bg-[#f0f2f2] border border-[#d5d9d9] rounded-lg px-3 py-1.5 text-sm shadow-sm focus:ring-1 focus:ring-[#007185] outline-none"
+                   className="w-full bg-[#f0f2f2] border border-[#d5d9d9] rounded-lg px-3 py-1.5 text-sm shadow-sm focus:ring-1 focus:ring-[#007185] outline-none disabled:opacity-50"
                  >
-                   {[...Array(Math.min(product.stock, 30))].map((_, i) => (
-                     <option key={i+1} value={i+1}>Qty: {i+1}</option>
-                   ))}
+                   {isSoldOut ? (
+                     <option value={0}>Qty: 0</option>
+                   ) : (
+                     [...Array(Math.max(1, maxSelectableQty))].map((_, i) => (
+                       <option key={i + 1} value={i + 1}>Qty: {i + 1}</option>
+                     ))
+                   )}
                  </select>
 
-                 <button 
+                 <button
+                   type="button"
+                   disabled={isSoldOut}
                    onClick={handleAddToCart}
-                   className="w-full bg-[#ffd814] hover:bg-[#f7ca00] border border-[#fcd200] rounded-full py-2 text-[13px] shadow-sm active:shadow-inner transition-all"
+                   className="w-full bg-[#ffd814] hover:bg-[#f7ca00] border border-[#fcd200] rounded-full py-2 text-[13px] shadow-sm active:shadow-inner transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                  >
-                   Add to Cart
+                   {isSoldOut ? 'Out of Stock' : 'Add to Cart'}
                  </button>
 
-                 <button 
+                 <button
+                   type="button"
+                   disabled={isSoldOut}
                    onClick={() => handleWhatsAppOrder()}
-                   className="w-full bg-[#ffa41c] hover:bg-[#fa8900] border border-[#ff8f00] rounded-full py-2 text-[13px] shadow-sm active:shadow-inner transition-all flex items-center justify-center gap-2"
+                   className="w-full bg-[#ffa41c] hover:bg-[#fa8900] border border-[#ff8f00] rounded-full py-2 text-[13px] shadow-sm active:shadow-inner transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                  >
                    <MessageCircle size={16} /> Order Now
                  </button>
+
+                 {stockNotice && (
+                   <p className={`text-xs font-semibold text-center ${isSoldOut ? 'text-red-600' : 'text-emerald-700'}`}>
+                     {stockNotice}
+                   </p>
+                 )}
+
+                 {isSampleWholesaleEligible && (
+                   <div className="pt-3 mt-3 border-t border-gray-200 space-y-2">
+                     <p className="text-[10px] font-black uppercase tracking-widest text-gray-500 text-center">
+                       Custom &amp; Bulk Orders
+                     </p>
+                     <Link
+                       to={getLink(`/request-sample?${sampleQuery.toString()}`)}
+                       className="w-full bg-[#232f3e] hover:bg-[#131921] text-white rounded-full py-2 px-3 text-[12px] font-bold shadow-sm transition-all flex items-center justify-center gap-2"
+                     >
+                       <Layers size={15} className="text-[#febd69]" /> Request a Sample
+                     </Link>
+                     <Link
+                       to={getLink(`/wholesale-quote?${wholesaleQuery.toString()}`)}
+                       className="w-full bg-white hover:bg-blue-50 text-[#0f1111] border border-[#007185] rounded-full py-2 px-3 text-[12px] font-bold shadow-sm transition-all flex items-center justify-center gap-2"
+                     >
+                       <Briefcase size={15} className="text-[#007185]" /> Request Wholesale Quote
+                     </Link>
+                   </div>
+                 )}
               </div>
 
               <div className="text-[11px] text-gray-500 space-y-1">
@@ -649,14 +870,16 @@ Secure international payment confirmation.`;
             {relatedProducts.map(p => (
               <Link to={getLink(`/products/${p.id}`)} key={p.id} className="group flex flex-col gap-3 bg-white p-2 md:p-3 rounded-2xl md:rounded-3xl border border-transparent hover:border-gray-100 hover:shadow-xl transition-all">
                 <div className="aspect-square bg-gray-50 rounded-xl md:rounded-2xl overflow-hidden relative border border-gray-100">
-                  <img 
-                    src={p.image} 
-                    alt={p.name} 
-                    className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700" 
+                  <img
+                    src={optimizeImageUrl(p.image, { width: 400, quality: 'auto:good' })}
+                    width={300}
+                    height={300}
+                    alt={p.imageAlt || p.name}
+                    className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
                     loading="lazy"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).src = 'https://picsum.photos/seed/placeholder/400/400';
-                    }}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => handleImageError(e, p.image)}
                   />
                   <div className="absolute top-2 right-2 bg-white/90 backdrop-blur-md px-2 py-1 rounded-lg text-[8px] md:text-[10px] font-black shadow-sm">
                     ⭐ {p.rating}

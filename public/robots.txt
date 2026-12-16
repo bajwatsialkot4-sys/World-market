@@ -1,3 +1,9 @@
 User-agent: *
 Allow: /
-Sitemap: https://worldmarket.shop/sitemap.xml
+Disallow: /api/
+Disallow: /admin
+Disallow: /cart
+Disallow: /checkout
+Disallow: /account
+Disallow: /seller-login
+Disallow: /seller-panel

@@ -3,13 +3,19 @@ import { useParams, Link } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
 import { SELLERS } from '../constants';
 import { Star, CheckCircle, MapPin, MessageCircle, ShoppingBag, Award, Clock, Eye, ShieldCheck } from 'lucide-react';
+import SEO from '../components/SEO';
 
 const SellerProfile: React.FC = () => {
   const { sellerId } = useParams();
   const { products, formatPrice, addToCart, setQuickViewProduct } = useStore();
   const seller = SELLERS.find(s => s.id === sellerId);
 
-  if (!seller) return <div className="min-h-screen flex items-center justify-center">Seller not found</div>;
+  if (!seller) return (
+    <div className="min-h-screen flex items-center justify-center">
+      <SEO title="Seller Not Found" description="The requested W-LORD MARKET seller profile could not be found." noindex />
+      Seller not found
+    </div>
+  );
 
   const sellerProducts = products.filter(p => p.sellerId === seller.id);
 
@@ -43,6 +49,10 @@ const SellerProfile: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50">
+      <SEO
+        title={`${seller.fullName} — Seller Storefront`}
+        description={`Shop verified products from ${seller.fullName} on W-LORD MARKET with factory-direct pricing and worldwide shipping.`}
+      />
       {/* Seller Header */}
       <div className="bg-white border-b border-gray-100 pt-24 pb-12">
         <div className="max-w-7xl mx-auto px-4">

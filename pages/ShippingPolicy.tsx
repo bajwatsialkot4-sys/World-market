@@ -2,6 +2,7 @@ import React from 'react';
 import { useStore } from '../context/StoreContext';
 import { useTranslation } from '../src/translations';
 import { Truck, Globe, Clock, ShieldCheck } from 'lucide-react';
+import SEO from '../components/SEO';
 
 const ShippingPolicy: React.FC = () => {
   const { language } = useStore();
@@ -9,6 +10,10 @@ const ShippingPolicy: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 py-24 px-4">
+      <SEO
+        title="Shipping Policy"
+        description="Explore W-LORD MARKET worldwide shipping to 150+ countries, processing times, delivery estimates, courier tracking, and free shipping on orders over $100."
+      />
       <div className="max-w-4xl mx-auto bg-white p-12 md:p-20 rounded-[4rem] shadow-2xl shadow-blue-600/5 border border-gray-100">
         <h1 className="text-4xl md:text-6xl font-black italic uppercase tracking-tighter mb-12">
           Shipping <span className="text-blue-600 underline">Policy</span>

@@ -3,6 +3,9 @@ import { useSearchParams, Link, useParams, useLocation } from 'react-router-dom'
 import { useStore } from '../context/StoreContext';
 import { CATEGORIES, SHIPPING_COUNTRIES } from '../constants';
 import { useTranslation } from '../src/translations';
+import SEO from '../components/SEO';
+import { getProductTotalStock, isInventoryTracked } from '../services/inventoryService';
+import { buildResponsiveSrcSet, handleImageError, optimizeImageUrl } from '../utils/imageOptimization';
 import { 
   Filter, 
   ChevronDown, 
@@ -44,6 +47,7 @@ const Products: React.FC = () => {
   const [selectedCountry, setSelectedCountry] = useState<string | null>(null);
   const [availability, setAvailability] = useState<'all' | 'inStock' | 'outOfStock'>('all');
   const [sortBy, setSortBy] = useState('newest');
+  const [visibleCount, setVisibleCount] = useState(36);
 
   // Helper for cross-platform and iframe-safe URL parameter retrieval
   const getQueryParam = (key: string): string => {
@@ -84,10 +88,6 @@ const Products: React.FC = () => {
   const filteredProducts = useMemo(() => {
     // 1. First apply search if query exists, pass current category context
     let result = searchProducts(query, category);
-    
-    console.log(`[Products Debug] Filtering ${result.length} products (Total in store: ${products.length})`);
-    if (query) console.log(`[Products Debug] Search query active: "${query}"`);
-    if (category !== 'All') console.log(`[Products Debug] Category filter active: "${category}"`);
 
     // 2. Then apply other filters
     result = result.filter(p => {
@@ -95,10 +95,12 @@ const Products: React.FC = () => {
       const matchesPrice = price >= priceRange[0] && price <= priceRange[1];
       const matchesRating = !selectedRating || (Number(p.rating || 0) >= selectedRating);
       const matchesCountry = !selectedCountry || p.shippingCountry === selectedCountry;
-      const matchesAvailability = availability === 'all' || 
-                                  (availability === 'inStock' && p.stock > 0) ||
-                                  (availability === 'outOfStock' && p.stock === 0);
-      
+      const totalStock = getProductTotalStock(p);
+      const inStock = !isInventoryTracked(p) || totalStock > 0;
+      const matchesAvailability = availability === 'all' ||
+                                  (availability === 'inStock' && inStock) ||
+                                  (availability === 'outOfStock' && !inStock);
+
       return matchesPrice && matchesRating && matchesAvailability && matchesCountry;
     });
 
@@ -113,13 +115,34 @@ const Products: React.FC = () => {
     return result;
   }, [products, query, category, priceRange, selectedRating, selectedCountry, availability, sortBy, searchProducts]);
 
+  useEffect(() => {
+    setVisibleCount(36);
+  }, [query, category, priceRange, selectedRating, selectedCountry, availability, sortBy]);
+
+  const displayedProducts = useMemo(
+    () => filteredProducts.slice(0, visibleCount),
+    [filteredProducts, visibleCount]
+  );
+
   const getProductLink = (id: string) => {
     if (showName) return `/${showName}/products/${id}`;
     return `/products/${id}`;
   };
 
+  const pageSeoTitle = query
+    ? `Search: ${query}`
+    : category !== 'All'
+      ? `${category.charAt(0).toUpperCase() + category.slice(1)} Collection`
+      : 'All Products — Factory-Direct Catalog';
+
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
+      <SEO
+        title={pageSeoTitle}
+        description={`Browse ${filteredProducts.length} factory-direct ${category !== 'All' ? category : 'sportswear and apparel'} products on W-LORD MARKET with worldwide shipping.`}
+        keywords={[category !== 'All' ? category : 'sportswear', 'wholesale apparel', 'factory direct', 'W-LORD MARKET']}
+        noindex={Boolean(query.trim())}
+      />
       {/* Header / Breadcrumbs */}
       <div className="bg-white border-b border-gray-200 py-8">
         <div className="max-w-7xl mx-auto px-4">
@@ -309,46 +332,51 @@ const Products: React.FC = () => {
             ) : filteredProducts.length > 0 ? (
               <>
                 <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-6">
-                  {filteredProducts.map(p => (
+                  {displayedProducts.map(p => {
+                    const isSoldOut = isInventoryTracked(p) && getProductTotalStock(p) <= 0;
+                    return (
                     <div key={p.id} className="group flex flex-col gap-4 bg-white p-3 md:p-4 rounded-[1.5rem] md:rounded-[2rem] border border-transparent hover:border-gray-100 hover:shadow-2xl transition-all h-full">
-                    <Link 
-                      to={getProductLink(p.id)} 
+                    <Link
+                      to={getProductLink(p.id)}
                       className="block w-full aspect-square bg-gray-50 rounded-2xl md:rounded-3xl overflow-hidden relative"
-                      style={{ aspectRatio: '1 / 1' }}
                     >
-                      <img 
-                        src={p.image || 'https://picsum.photos/seed/placeholder/400/400'} 
-                        alt={p.name || 'Product'} 
-                        className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700" 
+                      <img
+                        src={optimizeImageUrl(p.image, { width: 400, quality: 'auto:good' })}
+                        srcSet={buildResponsiveSrcSet(p.image, [220, 400, 600], 'auto:good')}
+                        sizes="(max-width: 768px) 46vw, (max-width: 1280px) 30vw, 240px"
+                        width={320}
+                        height={320}
+                        alt={p.imageAlt || p.name || 'Product'}
+                        className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
                         loading="lazy"
                         decoding="async"
-                        onError={(e) => {
-                          const target = e.target as HTMLImageElement;
-                          target.onerror = null;
-                          if (!target.src.includes('seed/placeholder/400/400')) {
-                            target.src = 'https://picsum.photos/seed/placeholder/400/400';
-                          }
-                        }}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => handleImageError(e, p.image)}
                       />
-                      
+
                       {/* Action Overlay */}
                       <div className="absolute inset-0 bg-black/5 md:bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                        <button 
+                        <button
+                          type="button"
+                          aria-label={`Quick view ${p.name}`}
                           onClick={(e) => { e.preventDefault(); setQuickViewProduct(p); }}
                           className="w-10 h-10 bg-white rounded-full flex items-center justify-center text-gray-900 hover:bg-blue-600 hover:text-white transition-all transform hover:scale-110 shadow-lg"
                         >
                           <Eye size={18} />
                         </button>
-                        <button 
-                          onClick={(e) => { e.preventDefault(); addToCart(p); }}
-                          className="w-10 h-10 bg-white rounded-full flex items-center justify-center text-gray-900 hover:bg-blue-600 hover:text-white transition-all transform hover:scale-110 shadow-lg"
+                        <button
+                          type="button"
+                          disabled={isSoldOut}
+                          aria-label={isSoldOut ? `${p.name} is out of stock` : `Add ${p.name} to cart`}
+                          onClick={(e) => { e.preventDefault(); if (!isSoldOut) addToCart(p); }}
+                          className="w-10 h-10 bg-white rounded-full flex items-center justify-center text-gray-900 hover:bg-blue-600 hover:text-white transition-all transform hover:scale-110 shadow-lg disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                           <ShoppingCart size={18} />
                         </button>
                       </div>
 
-                      {p.stock === 0 && (
-                        <div className="absolute top-3 left-3 bg-red-600 text-white text-[8px] font-black uppercase tracking-widest px-2 py-1 rounded">
+                      {isSoldOut && (
+                        <div className="absolute top-3 left-3 z-20 bg-red-600 text-white text-[8px] font-black uppercase tracking-widest px-2 py-1 rounded">
                           Out of Stock
                         </div>
                       )}
@@ -405,28 +433,44 @@ const Products: React.FC = () => {
                             <p className="text-[8px] font-black text-gray-400 uppercase tracking-widest mt-0.5">on orders over $100</p>
                           )}
                         </div>
-                        <button 
-                          onClick={() => addToCart(p)}
-                          className="w-full bg-black text-white py-3 rounded-xl md:rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-blue-600 transition-all active:scale-95 flex items-center justify-center gap-2"
+                        <button
+                          type="button"
+                          disabled={isSoldOut}
+                          onClick={() => { if (!isSoldOut) addToCart(p); }}
+                          className="w-full bg-black text-white py-3 rounded-xl md:rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-blue-600 transition-all active:scale-95 flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                           <ShoppingCart size={12} />
-                          {t('add_to_cart')}
+                          {isSoldOut ? t('out_of_stock') : t('add_to_cart')}
                         </button>
                       </div>
                     </div>
                   </div>
-                ))}
+                    );
+                  })}
               </div>
 
-              {hasMoreProducts && (
+              {(visibleCount < filteredProducts.length || hasMoreProducts) && (
                 <div className="mt-16 text-center">
-                  <button 
-                    onClick={loadMoreProducts}
-                    disabled={isProductsLoading}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (visibleCount < filteredProducts.length) {
+                        setVisibleCount((prev) => prev + 36);
+                      } else {
+                        loadMoreProducts();
+                      }
+                    }}
+                    disabled={isProductsLoading && visibleCount >= filteredProducts.length}
                     className="bg-black text-white px-12 py-5 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-blue-600 transition-all shadow-xl disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-4 mx-auto"
                   >
-                    {isProductsLoading && <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>}
-                    {isProductsLoading ? 'Loading Marketplace...' : 'Load More Products'}
+                    {isProductsLoading && visibleCount >= filteredProducts.length && (
+                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                    )}
+                    {visibleCount < filteredProducts.length
+                      ? `Load More Products (${filteredProducts.length - visibleCount} remaining)`
+                      : isProductsLoading
+                        ? 'Loading Marketplace...'
+                        : 'Load More Products'}
                   </button>
                 </div>
               )}

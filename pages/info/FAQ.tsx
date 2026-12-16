@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useStore } from '../../context/StoreContext';
 import { useTranslation } from '../../src/translations';
 import { ChevronDown, ChevronUp, HelpCircle, Search, MessageCircle } from 'lucide-react';
+import SEO from '../../components/SEO';
 
 const FAQ: React.FC = () => {
   const { language } = useStore();
@@ -37,6 +38,10 @@ const FAQ: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 py-24 px-4">
+      <SEO
+        title="Frequently Asked Questions"
+        description="Find answers about W-LORD MARKET order tracking, payment methods, international shipping, 30-day returns, factory-direct quality, and becoming a seller."
+      />
       <div className="max-w-4xl mx-auto">
         <div className="text-center mb-24">
           <h1 className="text-5xl md:text-8xl font-black italic uppercase tracking-tighter mb-8 leading-none">

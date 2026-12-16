@@ -2,6 +2,7 @@ import React from 'react';
 import { useStore } from '../context/StoreContext';
 import { useTranslation } from '../src/translations';
 import { Lock, Eye, ShieldCheck, UserCheck } from 'lucide-react';
+import SEO from '../components/SEO';
 
 const PrivacyPolicy: React.FC = () => {
   const { language } = useStore();
@@ -9,6 +10,10 @@ const PrivacyPolicy: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 py-24 px-4">
+      <SEO
+        title="Privacy Policy"
+        description="Learn how W-LORD MARKET collects, protects, and uses personal data, cookies, and verified seller payout records."
+      />
       <div className="max-w-4xl mx-auto bg-white p-12 md:p-20 rounded-[4rem] shadow-2xl shadow-blue-600/5 border border-gray-100">
         <h1 className="text-4xl md:text-6xl font-black italic uppercase tracking-tighter mb-12">
           Privacy <span className="text-blue-600 underline">Policy</span>

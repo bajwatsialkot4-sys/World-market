@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { Link } from 'react-router-dom';
 import { 
   X, Plus, Trash2, Edit2, ShieldCheck, Mail, LogIn, Bell, User as UserIcon, 
@@ -9,9 +9,53 @@ import {
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { CATEGORIES, ADMIN_EMAILS } from '../constants';
-import { Product, SaleRecord, SellerInfo, SellerPayoutRecord } from '../types';
+import {
+  Product, SaleRecord, SellerInfo, SellerPayoutRecord, SampleRequest, WholesaleQuote,
+  EmailLogRecord, TrackedCartRecord, AbandonedCartSettings, CouponRecord, CouponRedemptionRecord,
+  ReferralRecord, ReferralTransaction, ReferralSettings
+} from '../types';
 import { auth } from '../services/firebase';
-import { signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { signInWithPopup, GoogleAuthProvider, browserPopupRedirectResolver, onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { subscribeSampleRequests, subscribeWholesaleQuotes } from '../services/inquiryService';
+import {
+  backfillOrderTrackingIndex,
+  derivePaymentStatus,
+  subscribeEmailLogs
+} from '../services/orderTrackingService';
+import {
+  DEFAULT_ABANDONED_CART_SETTINGS,
+  getAbandonedCartSettings,
+  isCartAbandoned,
+  subscribeAbandonedCarts
+} from '../services/abandonedCartService';
+import {
+  subscribeCouponRedemptions,
+  subscribeCoupons
+} from '../services/couponService';
+import {
+  DEFAULT_REFERRAL_SETTINGS,
+  getReferralSettings,
+  subscribeAllReferralTransactions,
+  subscribeAllReferrals
+} from '../services/referralService';
+import SEO from '../components/SEO';
+import { getProductStockStatus } from '../services/inventoryService';
+
+const AdminInquiriesPanel = lazy(() => import('../components/AdminInquiriesPanel'));
+const AdminOrderTrackingSection = lazy(() => import('../components/AdminOrderTrackingSection'));
+const AdminEmailLogsPanel = lazy(() => import('../components/AdminEmailLogsPanel'));
+const AdminAbandonedCartsPanel = lazy(() => import('../components/AdminAbandonedCartsPanel'));
+const AdminCouponsPanel = lazy(() => import('../components/AdminCouponsPanel'));
+const AdminReferralsPanel = lazy(() => import('../components/AdminReferralsPanel'));
+const AdminInventoryPanel = lazy(() => import('../components/AdminInventoryPanel'));
+const AdminAnalyticsPanel = lazy(() => import('../components/AdminAnalyticsPanel'));
+
+const AdminPanelFallback = () => (
+  <div className="bg-white rounded-[2rem] border border-gray-100 p-16 text-center shadow-xl">
+    <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+    <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">Loading module...</p>
+  </div>
+);
 
 const hashPassword = async (password: string) => {
   const encoder = new TextEncoder();
@@ -28,14 +72,42 @@ const Admin: React.FC = () => {
     addProduct, updateProduct, deleteProduct, updateSaleStatus, deleteSale, archiveSale,
     updateSeller, deleteSeller,
     sellerEarnings, sellerPayouts, addSellerEarning, addSellerPayout, reverseSellerPayout, resetSellerBalance, getSellerFinancials,
-    formatPrice, markNotificationAsRead 
+    formatPrice, markNotificationAsRead, enableRealtimeCollections
   } = useStore();
-  const [activeTab, setActiveTab] = useState<'overview' | 'inventory' | 'sales' | 'customers' | 'settings' | 'withdrawals'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'analytics' | 'stockManager' | 'inventory' | 'sales' | 'customers' | 'settings' | 'withdrawals' | 'sampleRequests' | 'wholesaleQuotes' | 'abandonedCarts' | 'coupons' | 'referrals' | 'emailLogs'>('overview');
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [isPassAuthenticated, setIsPassAuthenticated] = useState(false);
+
+  // Sample & Wholesale Inquiry State (subscribed only for signed-in admin)
+  const [sampleRequests, setSampleRequests] = useState<SampleRequest[]>([]);
+  const [wholesaleQuotes, setWholesaleQuotes] = useState<WholesaleQuote[]>([]);
+  const [samplesLoading, setSamplesLoading] = useState(false);
+  const [quotesLoading, setQuotesLoading] = useState(false);
+  const [samplesError, setSamplesError] = useState<string | null>(null);
+  const [quotesError, setQuotesError] = useState<string | null>(null);
+  const [selectedInquiryId, setSelectedInquiryId] = useState<string | null>(null);
+
+  // Order Tracking, Email Logs, Abandoned Carts, Coupons & Referrals (admin-only subscriptions)
+  const [emailLogs, setEmailLogs] = useState<EmailLogRecord[]>([]);
+  const [emailLogsLoading, setEmailLogsLoading] = useState(false);
+  const [emailLogsError, setEmailLogsError] = useState<string | null>(null);
+  const [trackedCarts, setTrackedCarts] = useState<TrackedCartRecord[]>([]);
+  const [trackedCartsLoading, setTrackedCartsLoading] = useState(false);
+  const [trackedCartsError, setTrackedCartsError] = useState<string | null>(null);
+  const [abandonedCartSettings, setAbandonedCartSettings] = useState<AbandonedCartSettings>(DEFAULT_ABANDONED_CART_SETTINGS);
+  const [coupons, setCoupons] = useState<CouponRecord[]>([]);
+  const [couponRedemptions, setCouponRedemptions] = useState<CouponRedemptionRecord[]>([]);
+  const [couponsLoading, setCouponsLoading] = useState(false);
+  const [couponsError, setCouponsError] = useState<string | null>(null);
+  const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
+  const [referralTransactions, setReferralTransactions] = useState<ReferralTransaction[]>([]);
+  const [referralsLoading, setReferralsLoading] = useState(false);
+  const [referralsError, setReferralsError] = useState<string | null>(null);
+  const [referralSettings, setReferralSettings] = useState<ReferralSettings>(DEFAULT_REFERRAL_SETTINGS);
+  const [syncingTrackingIndex, setSyncingTrackingIndex] = useState(false);
 
   // Search and Detail State
   const [searchTerm, setSearchTerm] = useState('');
@@ -128,11 +200,168 @@ const Admin: React.FC = () => {
     return () => unsubscribe();
   }, []);
 
+  useEffect(() => {
+    enableRealtimeCollections({
+      products: true,
+      sales: true,
+      sellers: true,
+      notifications: true,
+      sellerFinancials: true
+    });
+  }, [enableRealtimeCollections]);
+
+  const lowAndOutStockCount = useMemo(() => {
+    let count = 0;
+    for (const p of products) {
+      const status = getProductStockStatus(p);
+      if (status === 'low_stock' || status === 'out_of_stock') count += 1;
+    }
+    return count;
+  }, [products]);
+
+  const isAdmin = !!user?.email && ADMIN_EMAILS.includes(user.email);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setSampleRequests([]);
+      setWholesaleQuotes([]);
+      setSamplesLoading(false);
+      setQuotesLoading(false);
+      setSamplesError(null);
+      setQuotesError(null);
+      setEmailLogs([]);
+      setTrackedCarts([]);
+      setCoupons([]);
+      setCouponRedemptions([]);
+      setReferrals([]);
+      setReferralTransactions([]);
+      setEmailLogsLoading(false);
+      setTrackedCartsLoading(false);
+      setCouponsLoading(false);
+      setReferralsLoading(false);
+      return;
+    }
+
+    setSamplesLoading(true);
+    setQuotesLoading(true);
+    setSamplesError(null);
+    setQuotesError(null);
+    setEmailLogsLoading(true);
+    setTrackedCartsLoading(true);
+    setCouponsLoading(true);
+    setReferralsLoading(true);
+
+    const unsubSamples = subscribeSampleRequests(
+      (items) => {
+        setSampleRequests(items);
+        setSamplesLoading(false);
+        setSamplesError(null);
+      },
+      (errMsg) => {
+        setSamplesError(errMsg);
+        setSamplesLoading(false);
+      }
+    );
+
+    const unsubQuotes = subscribeWholesaleQuotes(
+      (items) => {
+        setWholesaleQuotes(items);
+        setQuotesLoading(false);
+        setQuotesError(null);
+      },
+      (errMsg) => {
+        setQuotesError(errMsg);
+        setQuotesLoading(false);
+      }
+    );
+
+    const unsubEmails = subscribeEmailLogs(
+      (items) => {
+        setEmailLogs(items);
+        setEmailLogsLoading(false);
+        setEmailLogsError(null);
+      },
+      (errMsg) => {
+        setEmailLogsError(errMsg);
+        setEmailLogsLoading(false);
+      }
+    );
+
+    const unsubCarts = subscribeAbandonedCarts(
+      (items) => {
+        setTrackedCarts(items);
+        setTrackedCartsLoading(false);
+        setTrackedCartsError(null);
+      },
+      (errMsg) => {
+        setTrackedCartsError(errMsg);
+        setTrackedCartsLoading(false);
+      }
+    );
+
+    const unsubCoupons = subscribeCoupons(
+      (items) => {
+        setCoupons(items);
+        setCouponsLoading(false);
+        setCouponsError(null);
+      },
+      (errMsg) => {
+        setCouponsError(errMsg);
+        setCouponsLoading(false);
+      }
+    );
+
+    const unsubRedemptions = subscribeCouponRedemptions(
+      (items) => setCouponRedemptions(items),
+      () => {}
+    );
+
+    const unsubReferrals = subscribeAllReferrals(
+      (items) => {
+        setReferrals(items);
+        setReferralsLoading(false);
+        setReferralsError(null);
+      },
+      (errMsg) => {
+        setReferralsError(errMsg);
+        setReferralsLoading(false);
+      }
+    );
+
+    const unsubRefTxs = subscribeAllReferralTransactions(
+      (items) => setReferralTransactions(items),
+      () => {}
+    );
+
+    getAbandonedCartSettings().then(setAbandonedCartSettings).catch(() => {});
+    getReferralSettings().then(setReferralSettings).catch(() => {});
+
+    return () => {
+      unsubSamples();
+      unsubQuotes();
+      unsubEmails();
+      unsubCarts();
+      unsubCoupons();
+      unsubRedemptions();
+      unsubReferrals();
+      unsubRefTxs();
+    };
+  }, [isAdmin]);
+
+  // Keep selectedOrder modal synchronized with live sales updates
+  useEffect(() => {
+    if (!selectedOrder?.id) return;
+    const fresh = sales.find((s) => s.id === selectedOrder.id);
+    if (fresh && fresh.updatedAt !== selectedOrder.updatedAt) {
+      setSelectedOrder(fresh);
+    }
+  }, [sales, selectedOrder?.id, selectedOrder?.updatedAt]);
+
   const handleGoogleLogin = async () => {
     setError('');
     try {
       const provider = new GoogleAuthProvider();
-      const result = await signInWithPopup(auth, provider);
+      const result = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
       if (result.user.email && !ADMIN_EMAILS.includes(result.user.email)) {
         // We'll keep the user logged in but show Access Denied in the UI
         // The user can then logout if they want
@@ -226,7 +455,7 @@ const Admin: React.FC = () => {
     setUpdatingOrderId(order.id);
     try {
       await updateSaleStatus(order.id, 'Completed');
-      showToast(`Order #${order.id.slice(-6)} marked as Completed. Customer payment confirmed.`, 'success');
+      showToast(`Order #${order.id.slice(-6)} marked as Completed.`, 'success');
       if (selectedOrder && selectedOrder.id === order.id) {
         setSelectedOrder((prev: any) => prev ? { ...prev, status: 'Completed' } : null);
       }
@@ -594,6 +823,7 @@ const Admin: React.FC = () => {
   if (isLoading) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-black text-white p-6">
+        <SEO title="Admin Dashboard" noindex />
         <div className="w-16 h-16 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mb-6"></div>
         <h2 className="text-xl font-black uppercase tracking-[0.3em] animate-pulse">Loading Admin Panel...</h2>
         <p className="text-gray-500 text-[10px] uppercase tracking-widest mt-4">Verifying Credentials</p>
@@ -601,11 +831,10 @@ const Admin: React.FC = () => {
     );
   }
 
-  const isAdmin = !!user?.email && ADMIN_EMAILS.includes(user.email);
-
   if (!isAdmin) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
+        <SEO title="Admin Sign In" noindex />
         <div className="bg-white p-10 md:p-16 rounded-[3rem] shadow-2xl max-w-md w-full border border-gray-200 text-center animate-fadeIn">
           <div className="w-20 h-20 bg-blue-600 text-white rounded-3xl flex items-center justify-center text-4xl mx-auto mb-8 shadow-xl shadow-blue-500/30">
             <ShieldCheck size={40} />
@@ -654,6 +883,7 @@ const Admin: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
+      <SEO title="Admin Dashboard" noindex />
       <div className="bg-black text-white pt-10 pb-24 relative overflow-hidden">
         <div className="max-w-7xl mx-auto px-4 relative z-10 flex flex-col md:flex-row justify-between items-center gap-6">
           <div>
@@ -690,6 +920,15 @@ const Admin: React.FC = () => {
                           onClick={() => {
                             markNotificationAsRead(n.id);
                             if (n.type === 'New Order') setActiveTab('sales');
+                            if (n.type === 'Sample Request') {
+                              setActiveTab('sampleRequests');
+                              if (n.targetId) setSelectedInquiryId(n.targetId);
+                            }
+                            if (n.type === 'Wholesale Quote') {
+                              setActiveTab('wholesaleQuotes');
+                              if (n.targetId) setSelectedInquiryId(n.targetId);
+                            }
+                            if (n.type === 'Stock Alert') setActiveTab('stockManager');
                             setShowNotifications(false);
                           }}
                           className={`p-4 hover:bg-gray-50 cursor-pointer transition-colors ${!n.isRead ? 'bg-blue-50/30' : ''}`}
@@ -713,40 +952,262 @@ const Admin: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 -mt-16 relative z-20">
         <div className="flex bg-white rounded-2xl shadow-xl p-1 mb-8 border border-gray-100 overflow-x-auto whitespace-nowrap">
           {[
-            { id: 'overview', label: 'Dashboard', icon: '📊' },
-            { id: 'inventory', label: 'Admin Products', icon: '📦' },
-            { id: 'sales', label: 'Revenue', icon: '💰' },
-            { id: 'customers', label: 'Sellers/Users', icon: '👥' },
-            { id: 'withdrawals', label: 'Withdrawals', icon: '💸' },
-            { id: 'settings', label: 'System Settings', icon: '⚙️' }
+            { id: 'overview', label: 'Dashboard', icon: '📊', badge: 0 },
+            { id: 'analytics', label: 'Analytics', icon: '📈', badge: 0 },
+            { id: 'stockManager', label: 'Inventory & Stock', icon: '📋', badge: lowAndOutStockCount },
+            { id: 'inventory', label: 'Admin Products', icon: '📦', badge: 0 },
+            { id: 'sales', label: 'Revenue', icon: '💰', badge: 0 },
+            { id: 'abandonedCarts', label: 'Abandoned Carts', icon: '🛒', badge: trackedCarts.filter(c => isCartAbandoned(c, abandonedCartSettings)).length },
+            { id: 'coupons', label: 'Coupons', icon: '🏷️', badge: 0 },
+            { id: 'referrals', label: 'Referrals', icon: '🎁', badge: referrals.filter(r => r.status === 'pending').length },
+            { id: 'emailLogs', label: 'Email Logs', icon: '✉️', badge: emailLogs.filter(l => l.status === 'failed').length },
+            { id: 'sampleRequests', label: 'Sample Requests', icon: '🧵', badge: sampleRequests.filter(r => r.status === 'New').length },
+            { id: 'wholesaleQuotes', label: 'Wholesale Quotes', icon: '🏢', badge: wholesaleQuotes.filter(q => q.status === 'New').length },
+            { id: 'customers', label: 'Sellers/Users', icon: '👥', badge: 0 },
+            { id: 'withdrawals', label: 'Withdrawals', icon: '💸', badge: 0 },
+            { id: 'settings', label: 'System Settings', icon: '⚙️', badge: 0 }
           ].map(tab => (
             <button 
               key={tab.id}
               onClick={() => setActiveTab(tab.id as any)}
-              className={`flex-grow py-4 px-8 rounded-xl font-black uppercase text-xs tracking-widest transition-all flex items-center justify-center gap-3 ${activeTab === tab.id ? 'bg-black text-white shadow-2xl scale-[1.02]' : 'text-gray-400 hover:text-black hover:bg-gray-50'}`}
+              className={`flex-grow py-4 px-6 rounded-xl font-black uppercase text-xs tracking-widest transition-all flex items-center justify-center gap-2.5 ${activeTab === tab.id ? 'bg-black text-white shadow-2xl scale-[1.02]' : 'text-gray-400 hover:text-black hover:bg-gray-50'}`}
             >
-              <span className="text-xl">{tab.icon}</span> {tab.label}
+              <span className="text-lg">{tab.icon}</span> {tab.label}
+              {tab.badge > 0 && (
+                <span className="bg-blue-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full">
+                  {tab.badge}
+                </span>
+              )}
             </button>
           ))}
         </div>
 
         {activeTab === 'overview' && (
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-12">
-            {[
-              { label: 'Total Revenue', value: formatPrice(sales.reduce((acc, s) => acc + (Number(s.amount) || 0), 0)), icon: '💰', color: 'bg-green-50 text-green-600' },
-              { label: 'Total Orders', value: sales.length, icon: '📦', color: 'bg-blue-50 text-blue-600' },
-              { label: 'Active Sellers', value: sellers.length, icon: '👥', color: 'bg-purple-50 text-purple-600' },
-              { label: 'Pending Payments', value: sales.filter(s => s.status === 'Pending Payment').length, icon: '⏳', color: 'bg-orange-50 text-orange-600' }
-            ].map((stat, i) => (
-              <div key={i} className="bg-white p-8 rounded-[2.5rem] shadow-xl border border-gray-100 flex items-center gap-6">
-                <div className={`w-16 h-16 rounded-2xl flex items-center justify-center text-2xl ${stat.color}`}>{stat.icon}</div>
-                <div>
-                  <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest">{stat.label}</p>
-                  <p className="text-2xl font-black italic tracking-tighter">{stat.value}</p>
+          <div className="space-y-6 mb-12">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+              {[
+                { label: 'Total Revenue', value: formatPrice(sales.reduce((acc, s) => acc + (Number(s.amount) || 0), 0)), icon: '💰', color: 'bg-green-50 text-green-600' },
+                { label: 'Total Orders', value: sales.length, icon: '📦', color: 'bg-blue-50 text-blue-600' },
+                { label: 'Active Sellers', value: sellers.length, icon: '👥', color: 'bg-purple-50 text-purple-600' },
+                { label: 'Pending Payments', value: sales.filter(s => s.status === 'Pending Payment').length, icon: '⏳', color: 'bg-orange-50 text-orange-600' }
+              ].map((stat, i) => (
+                <div key={i} className="bg-white p-8 rounded-[2.5rem] shadow-xl border border-gray-100 flex items-center gap-6">
+                  <div className={`w-16 h-16 rounded-2xl flex items-center justify-center text-2xl ${stat.color}`}>{stat.icon}</div>
+                  <div>
+                    <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest">{stat.label}</p>
+                    <p className="text-2xl font-black italic tracking-tighter">{stat.value}</p>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <button
+                type="button"
+                onClick={() => setActiveTab('sampleRequests')}
+                className="bg-white p-7 rounded-[2rem] shadow-xl border border-gray-100 hover:border-gray-900 transition-all flex items-center justify-between gap-4 text-left"
+              >
+                <div className="flex items-center gap-5">
+                  <div className="w-14 h-14 rounded-2xl bg-gray-900 text-[#febd69] flex items-center justify-center text-2xl">🧵</div>
+                  <div>
+                    <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Custom Sample Requests</p>
+                    <p className="text-2xl font-black italic tracking-tighter text-gray-900">{sampleRequests.length} Total</p>
+                    <p className="text-xs font-bold text-blue-600 mt-0.5">
+                      {sampleRequests.filter(r => r.status === 'New').length} New awaiting review
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight size={20} className="text-gray-400 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('wholesaleQuotes')}
+                className="bg-white p-7 rounded-[2rem] shadow-xl border border-gray-100 hover:border-blue-600 transition-all flex items-center justify-between gap-4 text-left"
+              >
+                <div className="flex items-center gap-5">
+                  <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-2xl">🏢</div>
+                  <div>
+                    <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Wholesale Quote Requests</p>
+                    <p className="text-2xl font-black italic tracking-tighter text-gray-900">{wholesaleQuotes.length} Total</p>
+                    <p className="text-xs font-bold text-blue-600 mt-0.5">
+                      {wholesaleQuotes.filter(q => q.status === 'New').length} New awaiting review
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight size={20} className="text-gray-400 shrink-0" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              <button
+                type="button"
+                onClick={() => setActiveTab('abandonedCarts')}
+                className="bg-white p-6 rounded-[1.75rem] shadow-lg border border-gray-100 hover:border-amber-500 transition-all text-left flex items-center justify-between gap-3"
+              >
+                <div>
+                  <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Abandoned Carts</p>
+                  <p className="text-2xl font-black text-gray-900 mt-1">
+                    {trackedCarts.filter(c => isCartAbandoned(c, abandonedCartSettings)).length}
+                  </p>
+                  <p className="text-[11px] font-bold text-amber-600 mt-0.5">{trackedCarts.length} tracked total</p>
+                </div>
+                <span className="text-2xl">🛒</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('coupons')}
+                className="bg-white p-6 rounded-[1.75rem] shadow-lg border border-gray-100 hover:border-emerald-500 transition-all text-left flex items-center justify-between gap-3"
+              >
+                <div>
+                  <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Active Coupons</p>
+                  <p className="text-2xl font-black text-gray-900 mt-1">
+                    {coupons.filter(c => c.isActive && (!c.expiresAt || new Date(c.expiresAt).getTime() >= Date.now())).length}
+                  </p>
+                  <p className="text-[11px] font-bold text-emerald-600 mt-0.5">{couponRedemptions.length} redemptions</p>
+                </div>
+                <span className="text-2xl">🏷️</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('referrals')}
+                className="bg-white p-6 rounded-[1.75rem] shadow-lg border border-gray-100 hover:border-blue-500 transition-all text-left flex items-center justify-between gap-3"
+              >
+                <div>
+                  <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Pending Referrals</p>
+                  <p className="text-2xl font-black text-gray-900 mt-1">
+                    {referrals.filter(r => r.status === 'pending').length}
+                  </p>
+                  <p className="text-[11px] font-bold text-blue-600 mt-0.5">{referrals.length} referrals total</p>
+                </div>
+                <span className="text-2xl">🎁</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('emailLogs')}
+                className="bg-white p-6 rounded-[1.75rem] shadow-lg border border-gray-100 hover:border-gray-900 transition-all text-left flex items-center justify-between gap-3"
+              >
+                <div>
+                  <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Email Logs</p>
+                  <p className="text-2xl font-black text-gray-900 mt-1">{emailLogs.length}</p>
+                  <p className="text-[11px] font-bold text-gray-600 mt-0.5">
+                    {emailLogs.filter(l => l.status === 'failed').length} failed
+                  </p>
+                </div>
+                <span className="text-2xl">✉️</span>
+              </button>
+            </div>
           </div>
+        )}
+
+        {activeTab === 'analytics' && (
+          <Suspense fallback={<AdminPanelFallback />}>
+            <AdminAnalyticsPanel
+              sales={sales}
+              products={products}
+              sellers={sellers}
+              sellerEarnings={sellerEarnings}
+              sellerPayouts={sellerPayouts}
+            />
+          </Suspense>
+        )}
+
+        {activeTab === 'stockManager' && (
+          <Suspense fallback={<AdminPanelFallback />}>
+            <AdminInventoryPanel
+              products={products}
+              adminEmail={user?.email || ''}
+              onToast={showToast}
+            />
+          </Suspense>
+        )}
+
+        {activeTab === 'sampleRequests' && (
+          <Suspense fallback={<AdminPanelFallback />}>
+            <AdminInquiriesPanel
+              mode="sample"
+              sampleRequests={sampleRequests}
+              loading={samplesLoading}
+              error={samplesError}
+              adminEmail={user?.email || ''}
+              onToast={showToast}
+              initialSelectedId={selectedInquiryId}
+              onClearInitialSelection={() => setSelectedInquiryId(null)}
+            />
+          </Suspense>
+        )}
+
+        {activeTab === 'wholesaleQuotes' && (
+          <Suspense fallback={<AdminPanelFallback />}>
+            <AdminInquiriesPanel
+              mode="wholesale"
+              wholesaleQuotes={wholesaleQuotes}
+              loading={quotesLoading}
+              error={quotesError}
+              adminEmail={user?.email || ''}
+              onToast={showToast}
+              initialSelectedId={selectedInquiryId}
+              onClearInitialSelection={() => setSelectedInquiryId(null)}
+            />
+          </Suspense>
+        )}
+
+        {activeTab === 'abandonedCarts' && (
+          <Suspense fallback={<AdminPanelFallback />}>
+            <AdminAbandonedCartsPanel
+              carts={trackedCarts}
+              settings={abandonedCartSettings}
+              loading={trackedCartsLoading}
+              error={trackedCartsError}
+              adminEmail={user?.email || ''}
+              onSettingsSaved={setAbandonedCartSettings}
+              onToast={showToast}
+            />
+          </Suspense>
+        )}
+
+        {activeTab === 'coupons' && (
+          <Suspense fallback={<AdminPanelFallback />}>
+            <AdminCouponsPanel
+              coupons={coupons}
+              redemptions={couponRedemptions}
+              loading={couponsLoading}
+              error={couponsError}
+              adminEmail={user?.email || ''}
+              onToast={showToast}
+            />
+          </Suspense>
+        )}
+
+        {activeTab === 'referrals' && (
+          <Suspense fallback={<AdminPanelFallback />}>
+            <AdminReferralsPanel
+              referrals={referrals}
+              transactions={referralTransactions}
+              sales={sales}
+              settings={referralSettings}
+              loading={referralsLoading}
+              error={referralsError}
+              adminEmail={user?.email || ''}
+              onSettingsSaved={setReferralSettings}
+              onToast={showToast}
+            />
+          </Suspense>
+        )}
+
+        {activeTab === 'emailLogs' && (
+          <Suspense fallback={<AdminPanelFallback />}>
+            <AdminEmailLogsPanel
+              logs={emailLogs}
+              loading={emailLogsLoading}
+              error={emailLogsError}
+              adminEmail={user?.email || ''}
+              onToast={showToast}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'sales' && (
@@ -761,7 +1222,26 @@ const Admin: React.FC = () => {
                   value={searchTerm}
                   onChange={e => setSearchTerm(e.target.value)}
                 />
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={syncingTrackingIndex}
+                    onClick={async () => {
+                      setSyncingTrackingIndex(true);
+                      try {
+                        const res = await backfillOrderTrackingIndex(sales);
+                        showToast(`Tracking index synced: ${res.synced} order(s) updated, ${res.skipped} skipped.`, 'success');
+                      } catch (err: any) {
+                        showToast(err?.message || 'Failed to sync tracking index.', 'error');
+                      } finally {
+                        setSyncingTrackingIndex(false);
+                      }
+                    }}
+                    className="bg-gray-900 hover:bg-blue-600 text-white px-4 py-2.5 rounded-xl font-black text-xs uppercase shadow-md disabled:opacity-50 inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw size={13} className={syncingTrackingIndex ? 'animate-spin' : ''} />
+                    {syncingTrackingIndex ? 'Syncing...' : 'Sync Tracking Index'}
+                  </button>
                   <button className="bg-blue-600 text-white px-6 py-2.5 rounded-xl font-black text-xs uppercase shadow-lg flex-grow md:flex-grow-0">Process All</button>
                   <button className="bg-gray-100 text-gray-900 px-6 py-2.5 rounded-xl font-black text-xs uppercase flex-grow md:flex-grow-0 text-center">Export</button>
                 </div>
@@ -998,7 +1478,7 @@ const Admin: React.FC = () => {
             {/* Order Details Modal */}
             {selectedOrder && (
               <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex items-center justify-center p-4 animate-fadeIn">
-                <div className="bg-white rounded-[2rem] shadow-2xl max-w-2xl w-full overflow-hidden animate-scaleIn">
+                <div className="bg-white rounded-[2rem] shadow-2xl max-w-4xl w-full overflow-hidden animate-scaleIn">
                   <div className="bg-black text-white p-8 flex justify-between items-center">
                     <div>
                       <h2 className="text-3xl font-black italic tracking-tighter uppercase">Order <span className="text-blue-500 underline">Summary</span></h2>
@@ -1037,13 +1517,21 @@ const Admin: React.FC = () => {
                           <div className="bg-white p-4 rounded-xl border border-gray-100 text-right">
                             <p className="text-[10px] font-black uppercase text-blue-600 tracking-widest mb-1">Time: {new Date(selectedOrder.date).toLocaleTimeString()}</p>
                             <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Date: {new Date(selectedOrder.date).toLocaleDateString()}</p>
-                            <div className="mt-4 flex justify-end">
+                            <div className="mt-4 flex flex-wrap justify-end gap-2">
                               <span className={`px-4 py-2 rounded-full text-[8px] font-black uppercase tracking-widest ${
-                                selectedOrder.status === 'Confirmed' ? 'bg-green-50 text-green-600' : 
-                                selectedOrder.status === 'Pending Payment' ? 'bg-orange-50 text-orange-600' : 
+                                selectedOrder.status === 'Confirmed' || selectedOrder.status === 'Delivered' || selectedOrder.status === 'Completed' ? 'bg-green-50 text-green-600' : 
+                                selectedOrder.status === 'Pending Payment' || selectedOrder.status === 'Payment Pending' ? 'bg-orange-50 text-orange-600' : 
                                 'bg-blue-50 text-blue-600'
                               }`}>
                                 {selectedOrder.status}
+                              </span>
+                              <span className={`px-3 py-2 rounded-full text-[8px] font-black uppercase tracking-widest ${
+                                derivePaymentStatus(selectedOrder) === 'Confirmed' ? 'bg-emerald-100 text-emerald-800' :
+                                derivePaymentStatus(selectedOrder) === 'Refunded' ? 'bg-purple-100 text-purple-800' :
+                                derivePaymentStatus(selectedOrder) === 'Failed' ? 'bg-red-100 text-red-800' :
+                                'bg-amber-100 text-amber-800'
+                              }`}>
+                                Payment: {derivePaymentStatus(selectedOrder)}
                               </span>
                             </div>
                           </div>
@@ -1085,6 +1573,12 @@ const Admin: React.FC = () => {
                         <div className="flex justify-between items-center text-xs font-bold text-gray-500 uppercase tracking-wider">
                           <span>Merchandise Subtotal</span>
                           <span>{formatPrice(selectedOrder.subtotal)}</span>
+                        </div>
+                      )}
+                      {typeof selectedOrder.couponDiscount === 'number' && selectedOrder.couponDiscount > 0 && (
+                        <div className="flex justify-between items-center text-xs font-bold text-emerald-700 uppercase tracking-wider">
+                          <span>Coupon Discount {selectedOrder.couponCode ? `(${selectedOrder.couponCode})` : ''}</span>
+                          <span>-{formatPrice(selectedOrder.couponDiscount)}</span>
                         </div>
                       )}
                       {typeof selectedOrder.shippingAmount === 'number' && (
@@ -1185,6 +1679,17 @@ const Admin: React.FC = () => {
                         )}
                       </div>
                     </div>
+
+                    <Suspense fallback={<div className="py-6 text-center text-xs text-gray-400">Loading tracking panel...</div>}>
+                      <AdminOrderTrackingSection
+                        order={selectedOrder}
+                        products={products}
+                        orderEmailLogs={emailLogs.filter((l) => l.orderId === selectedOrder.id)}
+                        adminEmail={user?.email || ''}
+                        onOrderUpdated={(updated) => setSelectedOrder(updated)}
+                        onToast={showToast}
+                      />
+                    </Suspense>
                   </div>
                   <div className="p-8 pt-0 flex gap-4">
                      <button onClick={() => setSelectedOrder(null)} className="flex-grow bg-black text-white py-4 rounded-xl font-black text-xs uppercase tracking-widest shadow-xl hover:bg-blue-600 transition-all">Close</button>

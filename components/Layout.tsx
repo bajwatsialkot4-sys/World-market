@@ -6,7 +6,8 @@ import SEO from './SEO';
 import { useStore } from '../context/StoreContext';
 import { detectShowName } from '../services/routingUtils';
 import { CATEGORIES, CURRENCIES, LANGUAGES } from '../constants';
-import { motion, AnimatePresence } from 'motion/react';
+import { getVariantAvailability } from '../services/inventoryService';
+import { handleImageError, optimizeImageUrl } from '../utils/imageOptimization';
 import { 
   Search, 
   ShoppingCart, 
@@ -34,7 +35,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const navigate = useNavigate();
   const { 
     products, cart, currency, language, setCurrency, setLanguage, formatPrice,
-    quickViewProduct, setQuickViewProduct, addToCart, activeSeller, searchProducts
+    quickViewProduct, setQuickViewProduct, addToCart, activeSeller, searchProducts, currentUser
   } = useStore();
   
   const [searchQuery, setSearchQuery] = useState('');
@@ -126,6 +127,9 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   };
 
   const suggestions = useMemo(() => {
+    if (!showSuggestions) {
+      return { products: [], categories: [], history: [], isTrending: true };
+    }
     if (!searchQuery.trim()) {
       return {
         products: [...products].sort((a, b) => (b.sales || 0) - (a.sales || 0)).slice(0, 5),
@@ -134,12 +138,12 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         isTrending: true
       };
     }
-    
+
     const productResults = searchProducts(searchQuery, searchCategory).slice(0, 8);
-    
+
     // Simple category match
     const searchLower = searchQuery.toLowerCase().trim();
-    const categoryMatches = CATEGORIES.filter(c => 
+    const categoryMatches = CATEGORIES.filter(c =>
       c.toLowerCase().includes(searchLower) || searchLower.includes(c.toLowerCase())
     ).slice(0, 3);
 
@@ -149,7 +153,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       history: [],
       isTrending: false
     };
-  }, [searchQuery, searchCategory, products, searchProducts, searchHistory]);
+  }, [showSuggestions, searchQuery, searchCategory, products, searchProducts, searchHistory]);
 
   const handleMobileNav = (to: string, e?: React.MouseEvent | React.TouchEvent) => {
     if (e) {
@@ -203,13 +207,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     if (!showSuggestions) return null;
     
     return (
-      <AnimatePresence>
-        <motion.div 
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 10 }}
-          className="absolute top-full left-0 right-0 mt-1 bg-white rounded-xl shadow-2xl border border-gray-200 overflow-hidden z-[100]"
-        >
+      <div className="absolute top-full left-0 right-0 mt-1 bg-white rounded-xl shadow-2xl border border-gray-200 overflow-hidden z-[100] animate-fadeIn">
           <div className="max-h-[60vh] overflow-y-auto">
             {/* Search History */}
             {suggestions.isTrending && searchHistory.length > 0 && (
@@ -285,7 +283,17 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                   className="flex items-center gap-4 p-3 hover:bg-gray-50 rounded-xl transition-all group border-b border-gray-50 last:border-none cursor-pointer select-none"
                 >
                   <div className="w-14 h-14 bg-gray-50 rounded-lg overflow-hidden border border-gray-100 p-1">
-                    <img src={p.image} alt={p.name} className="w-full h-full object-contain mix-blend-multiply" loading="lazy" decoding="async" />
+                    <img
+                      src={optimizeImageUrl(p.image, { width: 120, quality: 'auto:good' })}
+                      width={56}
+                      height={56}
+                      alt={p.name}
+                      className="w-full h-full object-contain mix-blend-multiply"
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => handleImageError(e, p.image)}
+                    />
                   </div>
                   <div className="flex-grow min-w-0">
                     <h4 className="text-sm font-black text-gray-900 group-hover:text-blue-600 transition-colors uppercase truncate italic">{p.name}</h4>
@@ -317,8 +325,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               </button>
             )}
           </div>
-        </motion.div>
-      </AnimatePresence>
+      </div>
     );
   };
 
@@ -356,7 +363,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
   return (
     <div className={`min-h-screen flex flex-col font-sans selection:bg-yellow-400 selection:text-black bg-white ${language.dir === 'rtl' ? 'rtl' : 'ltr'}`}>
-      <SEO />
+      <SEO isDefault />
       
       {/* Amazon Style Desktop Top Bar */}
       <div className="bg-[#131921] py-2 px-4 hidden md:flex justify-between items-center text-xs font-bold text-white tracking-tight border-b border-white/5">
@@ -415,19 +422,21 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
              </div>
            </div>
 
-           <div className="hover:outline outline-white outline-1 p-1 px-2 cursor-pointer">
+           <Link to={getLink('/account')} className="hover:outline outline-white outline-1 p-1 px-2 cursor-pointer transition-all">
              <div className="flex flex-col leading-none">
-                <span className="text-gray-400 text-[10px]">Hello, sign in</span>
+                <span className="text-gray-400 text-[10px]">
+                  Hello, {currentUser ? (currentUser.displayName?.split(/\s+/)[0] || 'Member') : 'sign in'}
+                </span>
                 <span className="font-black">Account & Lists</span>
              </div>
-           </div>
+           </Link>
 
            <Link to="/seller-login" className="hover:outline outline-blue-400 outline-1 p-1 px-3 border border-gray-600 rounded-lg cursor-pointer bg-gray-800 flex flex-col justify-center gap-1 group">
              <span className="text-blue-400 text-[9px] font-black uppercase tracking-widest leading-none group-hover:text-white transition-colors">Seller Login</span>
              <span className="text-white text-[10px] font-black uppercase tracking-tight leading-none tracking-widest">Sign In</span>
            </Link>
            
-           <Link to={getLink('/products')} className="hover:outline outline-white outline-1 p-1 px-2 cursor-pointer transition-all">
+           <Link to={getLink('/track-order')} className="hover:outline outline-white outline-1 p-1 px-2 cursor-pointer transition-all">
              <div className="flex flex-col leading-none">
                 <span className="text-gray-400 text-[10px]">Returns</span>
                 <span className="font-black">& Orders</span>
@@ -442,7 +451,9 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           <div className="flex items-center h-16 md:h-20 gap-2 md:gap-4 p-2">
             
             {/* Mobile Menu Icon */}
-            <button 
+            <button
+              type="button"
+              aria-label="Open navigation menu"
               className="md:hidden p-2 active:bg-white/10 rounded-lg"
               onClick={() => setIsMobileMenuOpen(true)}
             >
@@ -450,13 +461,13 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             </button>
 
             {/* Logo */}
-            <Link to={getLink('/')} className="flex-shrink-0 active:scale-95 transition-transform md:px-4 md:hover:outline outline-white outline-1 py-2">
+            <Link to={getLink('/')} aria-label="W-LORD MARKET Home" className="flex-shrink-0 active:scale-95 transition-transform md:px-4 md:hover:outline outline-white outline-1 py-2">
               <BrandLogo className="h-8 md:h-12 w-auto" />
             </Link>
 
             {/* Mobile Profile & Cart (Always Visible on mobile right) */}
             <div className="flex md:hidden items-center ml-auto gap-1 sm:gap-2 flex-shrink-0 z-[60] relative">
-               <Link to="/seller-login" className="p-2 flex items-center text-white/90 hover:text-white flex-shrink-0">
+               <Link to="/seller-login" aria-label="Seller Sign In" className="p-2 flex items-center text-white/90 hover:text-white flex-shrink-0">
                   <span className="text-[10px] font-black mr-1 hidden xs:inline">Sign In</span>
                   <User size={24} className="pointer-events-none" />
                </Link>
@@ -480,7 +491,8 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             <div className="hidden md:block flex-grow relative max-w-4xl" ref={desktopSearchRef}>
               <form onSubmit={handleSearch} className="flex h-11 rounded-lg overflow-hidden shadow-sm group focus-within:ring-4 focus-within:ring-[#febd69]/40 transition-all border-2 border-transparent focus-within:border-[#febd69]">
                 <div className="relative group/cat">
-                  <select 
+                  <select
+                    aria-label="Search category"
                     value={searchCategory}
                     onChange={(e) => setSearchCategory(e.target.value)}
                     className="h-full bg-gray-100 px-3 pr-8 flex items-center border-r border-gray-300 text-gray-600 text-[11px] font-black uppercase hover:bg-gray-200 cursor-pointer transition-colors appearance-none outline-none min-w-[60px]"
@@ -492,8 +504,9 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                   </select>
                   <ChevronDown size={14} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                 </div>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
+                  aria-label="Search products"
                   placeholder={t('search_placeholder')}
                   className="flex-grow bg-white px-5 py-2 focus:bg-white transition-all outline-none text-base font-semibold text-gray-900 placeholder:text-gray-400"
                   value={searchQuery}
@@ -503,7 +516,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                   }}
                   onFocus={() => setShowSuggestions(true)}
                 />
-                <button type="submit" className="bg-[#febd69] hover:bg-[#f3a847] text-black w-14 flex items-center justify-center transition-colors active:scale-95 border-none">
+                <button type="submit" aria-label="Submit search" className="bg-[#febd69] hover:bg-[#f3a847] text-black w-14 flex items-center justify-center transition-colors active:scale-95 border-none">
                   <Search size={22} className="stroke-[3]" />
                 </button>
               </form>
@@ -530,8 +543,9 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           {/* Amazon Mobile Search Bar (Sticky-ish Below header) */}
           <div className="md:hidden px-4 pb-3 relative" ref={mobileSearchRef}>
             <form onSubmit={handleSearch} className="flex relative h-12 rounded-xl overflow-hidden shadow-lg border-2 border-[#131921]">
-              <input 
-                type="text" 
+              <input
+                type="text"
+                aria-label="Search products"
                 placeholder={t('search_placeholder')}
                 className="w-full bg-white px-5 py-3 focus:bg-white focus:text-black transition-all outline-none text-sm font-semibold text-gray-900 placeholder:text-gray-500"
                 value={searchQuery}
@@ -541,7 +555,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 }}
                 onFocus={() => setShowSuggestions(true)}
               />
-              <button type="submit" className="bg-[#febd69] text-black w-14 flex items-center justify-center active:scale-95 border-none">
+              <button type="submit" aria-label="Submit search" className="bg-[#febd69] text-black w-14 flex items-center justify-center active:scale-95 border-none">
                 <Search size={22} className="stroke-[3]" />
               </button>
             </form>
@@ -566,6 +580,9 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               <Link to={getLink('/search?category=books')} className="hover:outline outline-white outline-1 p-1">Books</Link>
               <Link to={getLink('/search?category=shoes')} className="hover:outline outline-white outline-1 p-1">Footwear</Link>
               <Link to={getLink('/blog')} className="hover:outline outline-white outline-1 p-1">Blog</Link>
+              <Link to={getLink('/wholesale-quote')} className="text-[#febd69] font-black hover:outline outline-white outline-1 p-1">Wholesale Quote</Link>
+              <Link to={getLink('/request-sample')} className="hover:outline outline-white outline-1 p-1">Request Sample</Link>
+              <Link to={getLink('/track-order')} className="hover:outline outline-white outline-1 p-1">Track Order</Link>
             </div>
             
             <div className="ml-auto hidden md:flex items-center gap-2 text-[#febd69] font-black uppercase text-[10px] tracking-widest">
@@ -594,11 +611,13 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                   <div className="w-12 h-12 bg-gray-600 rounded-full flex items-center justify-center text-xl">
                     <User size={28} />
                   </div>
-                  <button onClick={() => setIsMobileMenuOpen(false)} className="p-2">
+                  <button type="button" aria-label="Close navigation menu" onClick={() => setIsMobileMenuOpen(false)} className="p-2">
                     <X size={32} />
                   </button>
                </div>
-               <h3 className="text-xl font-black italic tracking-tighter">Hello, Sign In</h3>
+               <h3 className="text-xl font-black italic tracking-tighter">
+                 {currentUser ? `Hello, ${currentUser.displayName?.split(/\s+/)[0] || 'Member'}` : 'Hello, Sign In'}
+               </h3>
             </div>
             
             {/* Direct Cart Access in Mobile Drawer */}
@@ -649,11 +668,54 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                </div>
 
                <div className="bg-white mb-2 pb-4">
+                  <h4 className="px-6 py-4 text-xs font-black uppercase tracking-widest text-gray-400 border-b border-gray-100 mb-2">Custom &amp; Wholesale</h4>
+                  <div className="flex flex-col">
+                    <button
+                      type="button"
+                      onClick={(e) => handleMobileNav(getLink('/wholesale-quote'), e)}
+                      className="px-6 py-4 flex items-center justify-between text-sm font-black text-gray-900 bg-amber-50 hover:bg-amber-100 text-left w-full cursor-pointer"
+                    >
+                      Request Wholesale Quote
+                      <ArrowRight size={16} className="text-amber-600" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleMobileNav(getLink('/request-sample'), e)}
+                      className="px-6 py-4 flex items-center justify-between text-sm font-bold text-gray-700 hover:bg-gray-50 active:bg-gray-100 text-left w-full cursor-pointer"
+                    >
+                      Request a Sample
+                      <ArrowRight size={16} className="text-gray-300" />
+                    </button>
+                  </div>
+               </div>
+
+               <div className="bg-white mb-2 pb-4">
                   <h4 className="px-6 py-4 text-xs font-black uppercase tracking-widest text-gray-400 mb-2">Help & Settings</h4>
                   <div className="flex flex-col">
-                    <div className="px-6 py-4 flex items-center justify-between text-sm font-bold text-gray-700">
+                    <button
+                      type="button"
+                      onClick={(e) => handleMobileNav(getLink('/account'), e)}
+                      className="px-6 py-4 flex items-center justify-between text-sm font-bold text-gray-700 hover:bg-gray-50 active:bg-gray-100 text-left w-full cursor-pointer"
+                    >
                       <span>Your Account</span>
-                    </div>
+                      <ArrowRight size={16} className="text-gray-300" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleMobileNav(getLink('/track-order'), e)}
+                      className="px-6 py-4 flex items-center justify-between text-sm font-bold text-gray-700 hover:bg-gray-50 active:bg-gray-100 text-left w-full cursor-pointer"
+                    >
+                      <span>Track Order</span>
+                      <ArrowRight size={16} className="text-gray-300" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleMobileNav(getLink('/account'), e)}
+                      className="px-6 py-4 flex items-center justify-between text-sm font-bold text-blue-700 hover:bg-blue-50 active:bg-blue-100 text-left w-full cursor-pointer"
+                    >
+                      <span>Referrals &amp; Rewards</span>
+                      <ArrowRight size={16} className="text-blue-400" />
+                    </button>
                     <div className="px-6 py-4 flex items-center justify-between text-sm font-bold text-gray-700">
                       <span>{language.name} ({language.code.toUpperCase()})</span>
                       <span className="text-xl leading-none">{language.flag}</span>
@@ -664,11 +726,11 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             
             <div className="p-6 bg-white border-t border-gray-200">
                <Link 
-                 to={getLink('/products')} 
+                 to={getLink('/account')} 
                  className="flex items-center justify-center w-full bg-[#febd69] text-black py-4 rounded-xl font-black uppercase text-xs tracking-widest shadow-xl shadow-yellow-400/20"
                  onClick={() => setIsMobileMenuOpen(false)}
                >
-                 Sign In
+                 {currentUser ? 'My Account' : 'My Account / Sign In'}
                </Link>
             </div>
           </div>
@@ -697,14 +759,20 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       )}
 
       {/* Quick View Modal */}
-      {quickViewProduct && (
+      {quickViewProduct && (() => {
+        const qvAvail = getVariantAvailability(quickViewProduct, selectedSize, selectedColor);
+        const qvSoldOut = qvAvail.tracked && qvAvail.available <= 0;
+        const qvMaxQty = qvAvail.tracked ? Math.max(1, qvAvail.available) : 99;
+        return (
         <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 md:p-8">
-          <div 
+          <div
             className="absolute inset-0 bg-black/60 backdrop-blur-sm"
             onClick={() => setQuickViewProduct(null)}
           />
           <div className="relative bg-white w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-[3rem] shadow-2xl flex flex-col md:flex-row animate-scaleIn">
-            <button 
+            <button
+              type="button"
+              aria-label="Close quick view"
               onClick={() => setQuickViewProduct(null)}
               className="absolute top-6 right-6 z-10 w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-lg hover:bg-gray-100 transition-colors"
             >
@@ -712,9 +780,13 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             </button>
 
             <div className="md:w-1/2 bg-gray-50 p-8 flex items-center justify-center">
-              <img 
-                src={quickViewProduct.image} 
-                alt={quickViewProduct.name} 
+              <img
+                src={optimizeImageUrl(quickViewProduct.image, { width: 800, quality: 'auto:good' })}
+                width={480}
+                height={480}
+                alt={quickViewProduct.imageAlt || quickViewProduct.name}
+                referrerPolicy="no-referrer"
+                onError={(e) => handleImageError(e, quickViewProduct.image)}
                 className="w-full h-full object-contain mix-blend-multiply"
               />
             </div>
@@ -786,36 +858,52 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 )}
               </div>
 
-              <div className="space-y-6 mt-auto">
+              <div className="space-y-4 mt-auto">
+                <p className={`text-xs font-black uppercase tracking-widest ${qvSoldOut ? 'text-red-600' : qvAvail.tracked && qvAvail.available <= qvAvail.threshold ? 'text-amber-600' : 'text-emerald-600'}`}>
+                  {qvSoldOut
+                    ? 'Out of Stock'
+                    : qvAvail.tracked && qvAvail.available <= qvAvail.threshold
+                      ? `Only ${qvAvail.available} left in stock`
+                      : 'In Stock'}
+                </p>
                 <div className="flex items-center gap-4">
                   <div className="flex items-center border-2 border-gray-100 rounded-2xl p-1">
-                    <button 
+                    <button
+                      type="button"
+                      aria-label="Decrease quantity"
+                      disabled={qvSoldOut}
                       onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                      className="w-10 h-10 flex items-center justify-center hover:bg-gray-50 rounded-xl transition-colors"
+                      className="w-10 h-10 flex items-center justify-center hover:bg-gray-50 rounded-xl transition-colors disabled:opacity-40"
                     >
                       -
                     </button>
-                    <span className="w-12 text-center font-black">{quantity}</span>
-                    <button 
-                      onClick={() => setQuantity(quantity + 1)}
-                      className="w-10 h-10 flex items-center justify-center hover:bg-gray-50 rounded-xl transition-colors"
+                    <span className="w-12 text-center font-black">{qvSoldOut ? 0 : Math.min(quantity, qvMaxQty)}</span>
+                    <button
+                      type="button"
+                      aria-label="Increase quantity"
+                      disabled={qvSoldOut || quantity >= qvMaxQty}
+                      onClick={() => setQuantity(Math.min(qvMaxQty, quantity + 1))}
+                      className="w-10 h-10 flex items-center justify-center hover:bg-gray-50 rounded-xl transition-colors disabled:opacity-40"
                     >
                       +
                     </button>
                   </div>
-                  <button 
+                  <button
+                    type="button"
+                    disabled={qvSoldOut}
                     onClick={() => {
-                      addToCart(quickViewProduct, quantity, selectedSize, selectedColor);
+                      if (qvSoldOut) return;
+                      addToCart(quickViewProduct, Math.min(quantity, qvMaxQty), selectedSize, selectedColor);
                       setQuickViewProduct(null);
                       setQuantity(1);
                     }}
-                    className="flex-grow bg-blue-600 text-white py-4 rounded-2xl font-black uppercase tracking-widest hover:bg-blue-700 transition-all shadow-xl shadow-blue-600/20"
+                    className="flex-grow bg-blue-600 text-white py-4 rounded-2xl font-black uppercase tracking-widest hover:bg-blue-700 transition-all shadow-xl shadow-blue-600/20 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    Add to Cart
+                    {qvSoldOut ? 'Out of Stock' : 'Add to Cart'}
                   </button>
                 </div>
-                
-                <Link 
+
+                <Link
                   to={getLink(`/products/${quickViewProduct.id}`)}
                   onClick={() => setQuickViewProduct(null)}
                   className="block text-center text-[10px] font-black uppercase tracking-widest text-gray-400 hover:text-blue-600 transition-colors"
@@ -826,7 +914,8 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Footer */}
       <footer className="bg-gray-950 text-white pt-24 pb-12">
@@ -841,14 +930,15 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 The global marketplace for factory-direct products. Buy anything, sell everywhere.
               </p>
               <div className="space-y-4">
-                <h4 className="text-xs font-black uppercase tracking-widest text-white">Newsletter</h4>
+                <h2 className="font-sans not-italic text-xs font-black uppercase tracking-widest text-white">Newsletter</h2>
                 <div className="relative">
-                  <input 
-                    type="email" 
+                  <input
+                    type="email"
+                    aria-label="Footer newsletter email"
                     placeholder="Your email address"
                     className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-blue-600 transition-all outline-none"
                   />
-                  <button className="absolute right-2 top-2 bottom-2 bg-blue-600 text-white px-4 rounded-lg text-[10px] font-black uppercase tracking-widest hover:bg-blue-700 transition-all">
+                  <button type="button" className="absolute right-2 top-2 bottom-2 bg-blue-600 text-white px-4 rounded-lg text-[10px] font-black uppercase tracking-widest hover:bg-blue-700 transition-all">
                     Join
                   </button>
                 </div>
@@ -857,18 +947,20 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
             {/* Quick Links */}
             <div className="space-y-8">
-              <h4 className="text-xs font-black uppercase tracking-widest text-blue-500">Quick Links</h4>
+              <h2 className="font-sans not-italic text-xs font-black uppercase tracking-widest text-blue-500">Quick Links</h2>
               <ul className="space-y-4">
                 <li><Link to="/about-us" className="text-gray-400 hover:text-white text-sm font-bold transition-colors">About Us</Link></li>
                 <li><Link to="/products" className="text-gray-400 hover:text-white text-sm font-bold transition-colors">Shop All</Link></li>
                 <li><Link to="/blog" className="text-gray-400 hover:text-white text-sm font-bold transition-colors">Our Blog</Link></li>
                 <li><Link to="/faq" className="text-gray-400 hover:text-white text-sm font-bold transition-colors">FAQ</Link></li>
+                <li><Link to={getLink('/request-sample')} className="text-gray-400 hover:text-[#febd69] text-sm font-bold transition-colors">Request a Sample</Link></li>
+                <li><Link to={getLink('/wholesale-quote')} className="text-gray-400 hover:text-[#febd69] text-sm font-bold transition-colors">Wholesale Quote</Link></li>
               </ul>
             </div>
 
             {/* Seller Links */}
             <div className="space-y-8">
-              <h4 className="text-xs font-black uppercase tracking-widest text-blue-500">Seller Central</h4>
+              <h2 className="font-sans not-italic text-xs font-black uppercase tracking-widest text-blue-500">Seller Central</h2>
               <ul className="space-y-4">
                 <li><Link to="/seller-ranking" className="text-gray-400 hover:text-white text-sm font-bold transition-colors">Ranking System</Link></li>
                 <li><Link to="/terms" className="text-gray-400 hover:text-white text-sm font-bold transition-colors">Seller Terms</Link></li>
@@ -877,7 +969,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
             {/* Customer Support */}
             <div className="space-y-8">
-              <h4 className="text-xs font-black uppercase tracking-widest text-blue-500">Support</h4>
+              <h2 className="font-sans not-italic text-xs font-black uppercase tracking-widest text-blue-500">Support</h2>
               <ul className="space-y-4">
                 <li><Link to="/contact-us" className="text-gray-400 hover:text-white text-sm font-bold transition-colors">Contact Us</Link></li>
                 <li><Link to="/track-order" className="text-gray-400 hover:text-white text-sm font-bold transition-colors">Track Order</Link></li>
@@ -895,10 +987,10 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
           <div className="pt-12 border-t border-white/5 flex flex-col md:flex-row justify-between items-center gap-8">
             <div className="flex items-center gap-6">
-              <a href="#" className="text-gray-500 hover:text-white transition-colors"><Facebook size={20} /></a>
-              <a href="#" className="text-gray-500 hover:text-white transition-colors"><Twitter size={20} /></a>
-              <a href="#" className="text-gray-500 hover:text-white transition-colors"><Instagram size={20} /></a>
-              <a href="#" className="text-gray-500 hover:text-white transition-colors"><Linkedin size={20} /></a>
+              <a href="#/" aria-label="W-LORD MARKET on Facebook" className="text-gray-500 hover:text-white transition-colors"><Facebook size={20} /></a>
+              <a href="#/" aria-label="W-LORD MARKET on Twitter" className="text-gray-500 hover:text-white transition-colors"><Twitter size={20} /></a>
+              <a href="#/" aria-label="W-LORD MARKET on Instagram" className="text-gray-500 hover:text-white transition-colors"><Instagram size={20} /></a>
+              <a href="#/" aria-label="W-LORD MARKET on LinkedIn" className="text-gray-500 hover:text-white transition-colors"><Linkedin size={20} /></a>
             </div>
 
             <div className="flex flex-col md:flex-row items-center gap-8">
@@ -907,11 +999,11 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 <span className="text-[10px] font-black uppercase tracking-widest">Secure Checkout</span>
               </div>
               <div className="flex items-center gap-4 opacity-50 grayscale hover:grayscale-0 transition-all">
-                <img src="https://upload.wikimedia.org/wikipedia/commons/5/5e/Visa_Inc._logo.svg" alt="Visa" className="h-4" />
-                <img src="https://upload.wikimedia.org/wikipedia/commons/2/2a/Mastercard-logo.svg" alt="Mastercard" className="h-6" />
-                <img src="https://upload.wikimedia.org/wikipedia/commons/b/b5/PayPal.svg" alt="PayPal" className="h-5" />
-                <img src="https://upload.wikimedia.org/wikipedia/commons/b/b7/Google_Pay_Logo.svg" alt="Google Pay" className="h-5" />
-                <img src="https://upload.wikimedia.org/wikipedia/commons/f/fa/Apple_Pay_logo.svg" alt="Apple Pay" className="h-5" />
+                <img src="https://upload.wikimedia.org/wikipedia/commons/5/5e/Visa_Inc._logo.svg" alt="Visa" width={48} height={16} loading="lazy" decoding="async" className="h-4 w-auto" />
+                <img src="https://upload.wikimedia.org/wikipedia/commons/2/2a/Mastercard-logo.svg" alt="Mastercard" width={38} height={24} loading="lazy" decoding="async" className="h-6 w-auto" />
+                <img src="https://upload.wikimedia.org/wikipedia/commons/b/b5/PayPal.svg" alt="PayPal" width={68} height={20} loading="lazy" decoding="async" className="h-5 w-auto" />
+                <img src="https://upload.wikimedia.org/wikipedia/commons/b/b7/Google_Pay_Logo.svg" alt="Google Pay" width={50} height={20} loading="lazy" decoding="async" className="h-5 w-auto" />
+                <img src="https://upload.wikimedia.org/wikipedia/commons/f/fa/Apple_Pay_logo.svg" alt="Apple Pay" width={48} height={20} loading="lazy" decoding="async" className="h-5 w-auto" />
               </div>
             </div>
 

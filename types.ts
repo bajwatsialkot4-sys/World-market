@@ -28,6 +28,18 @@ export interface Review {
   country?: string;
 }
 
+export type StockStatus = 'in_stock' | 'low_stock' | 'out_of_stock';
+
+export interface ProductVariant {
+  id: string;
+  sku: string;
+  size: string;
+  color: string;
+  stock: number;
+  lowStockThreshold?: number;
+  priceOverride?: number | null;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -41,7 +53,16 @@ export interface Product {
   offer?: string;
   rating: number;
   stock: number;
+  sku?: string;
+  lowStockThreshold?: number;
+  trackInventory?: boolean;
+  variants?: ProductVariant[];
+  brand?: string;
+  gtin?: string;
+  mpn?: string;
+  condition?: 'new' | 'refurbished' | 'used';
   datePosted: string;
+  updatedAt?: string;
   fabric?: string;
   quality?: 'Standard' | 'Premium' | 'Export Quality';
   sizes?: string[];
@@ -76,6 +97,49 @@ export interface CartItem extends Product {
   selectedColor?: string;
 }
 
+export type PaymentStatus = 'Pending' | 'Confirmed' | 'Failed' | 'Refunded';
+
+export type OrderStatus =
+  | 'Order Received'
+  | 'Payment Pending'
+  | 'Payment Confirmed'
+  | 'Processing'
+  | 'Production'
+  | 'Ready to Ship'
+  | 'Shipped'
+  | 'Out for Delivery'
+  | 'Delivered'
+  | 'Cancelled'
+  | 'Refunded'
+  | 'On Hold'
+  // Legacy statuses preserved for backward compatibility
+  | 'New Order'
+  | 'Pending Payment'
+  | 'Confirmed'
+  | 'Completed';
+
+export type OrderEmailEvent =
+  | 'order_received'
+  | 'payment_confirmed'
+  | 'processing_started'
+  | 'production_started'
+  | 'order_shipped'
+  | 'tracking_updated'
+  | 'order_delivered'
+  | 'order_cancelled'
+  | 'refund_processed';
+
+export interface OrderStatusHistoryEntry {
+  status: string;
+  paymentStatus?: PaymentStatus;
+  timestamp: string;
+  note?: string;
+  internalNote?: string;
+  updatedBy?: string;
+  carrier?: string;
+  trackingNumber?: string;
+}
+
 export interface SaleRecord {
   id: string;
   products: {
@@ -85,7 +149,9 @@ export interface SaleRecord {
     quantity: number;
     size?: string;
     color?: string;
+    category?: string;
   }[];
+  customerUid?: string;
   customerName: string;
   customerPhone: string;
   customerEmail: string;
@@ -96,12 +162,75 @@ export interface SaleRecord {
   amount: number;
   subtotal?: number;
   shippingAmount?: number;
+  couponCode?: string;
+  couponDiscount?: number;
+  customerReferralCode?: string;
   orderConfirmationNumber?: string;
   date: string;
-  status: 'New Order' | 'Processing' | 'Shipped' | 'Completed' | 'Cancelled' | 'Delivered' | 'Pending Payment' | 'Confirmed';
+  updatedAt?: string;
+  status: OrderStatus;
+  paymentStatus?: PaymentStatus;
+  requiresProduction?: boolean;
+  shippingCarrier?: string;
+  trackingNumber?: string;
+  trackingUrl?: string;
+  estimatedDeliveryDate?: string;
+  internalNotes?: string;
+  latestCustomerNote?: string;
+  statusHistory?: OrderStatusHistoryEntry[];
   sellerId?: string;
   sellerShopName?: string;
   isArchived?: boolean;
+  inventoryDeducted?: boolean;
+  inventoryDeductedAt?: string | null;
+  inventoryRestoredAt?: string | null;
+  inventoryDeductionNote?: string;
+  inventoryDeductionItems?: {
+    productId: string;
+    variantId?: string;
+    sku?: string;
+    size?: string;
+    color?: string;
+    quantity: number;
+    previousStock: number;
+    newStock: number;
+  }[];
+}
+
+export type InventoryChangeReason =
+  | 'manual_adjustment'
+  | 'restock'
+  | 'order_confirmed'
+  | 'order_cancelled_restore'
+  | 'order_refunded_restore'
+  | 'csv_import'
+  | 'damage_or_loss'
+  | 'initial_setup';
+
+export interface InventoryLogRecord {
+  id: string;
+  productId: string;
+  productName: string;
+  variantId: string;
+  sku: string;
+  size: string;
+  color: string;
+  previousStock: number;
+  newStock: number;
+  delta: number;
+  reason: InventoryChangeReason;
+  orderId: string;
+  note: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface SkuIndexRecord {
+  sku: string;
+  productId: string;
+  productName: string;
+  variantId: string;
+  updatedAt: string;
 }
 
 export interface SellerEarningRecord {
@@ -173,7 +302,7 @@ export interface SellerInfo {
 
 export interface AppNotification {
   id: string;
-  type: 'New Order' | 'New Seller' | 'Payment Request' | 'Stock Alert' | 'Payout Paid';
+  type: 'New Order' | 'New Seller' | 'Payment Request' | 'Stock Alert' | 'Payout Paid' | 'Sample Request' | 'Wholesale Quote';
   title: string;
   message: string;
   targetId?: string;
@@ -187,6 +316,98 @@ export interface AppNotification {
   transactionReference?: string;
 }
 
+export type InquiryStatus =
+  | 'New'
+  | 'Under Review'
+  | 'Quote Sent'
+  | 'Approved'
+  | 'Rejected'
+  | 'Completed';
+
+export interface InquiryAttachmentMeta {
+  id: string;
+  name: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'application/pdf';
+  size: number;
+  storageType: 'firestore';
+}
+
+export interface InquiryAttachmentDoc {
+  id: string;
+  name: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'application/pdf';
+  size: number;
+  dataUrl: string;
+  createdAt?: any;
+}
+
+export interface SampleRequest {
+  id: string;
+  requestNumber: string;
+  customerName: string;
+  customerEmail: string;
+  country: string;
+  whatsappNumber: string;
+  productId: string;
+  productName: string;
+  productCategory: string;
+  size: string;
+  color: string;
+  fabricPreference: string;
+  sampleQuantity: number;
+  instructions: string;
+  designReferenceUrl: string;
+  attachments: InquiryAttachmentMeta[];
+  status: InquiryStatus;
+  sourceSellerId: string;
+  sourceSellerShop: string;
+  createdAt: string;
+  updatedAt: string;
+  // Admin-only management & quotation fields
+  adminNotes?: string;
+  proposedPrice?: number | null;
+  quoteCurrency?: CurrencyCode;
+  quotationNotes?: string;
+  reviewedBy?: string;
+  quotedAt?: string | null;
+}
+
+export interface WholesaleQuote {
+  id: string;
+  quoteNumber: string;
+  customerName: string;
+  contactEmail: string;
+  country: string;
+  whatsappNumber: string;
+  productId: string;
+  productName: string;
+  productCategory: string;
+  estimatedQuantity: number;
+  sizeBreakdown: string;
+  colorPreferences: string;
+  fabricPreference: string;
+  brandingRequirements: string;
+  targetBudgetPerPiece: number | null;
+  budgetCurrency: CurrencyCode;
+  deliveryTimeframe: string;
+  additionalRequirements: string;
+  designReferenceUrl: string;
+  attachments: InquiryAttachmentMeta[];
+  status: InquiryStatus;
+  sourceSellerId: string;
+  sourceSellerShop: string;
+  createdAt: string;
+  updatedAt: string;
+  // Admin-only management & quotation fields
+  adminNotes?: string;
+  quotedPricePerPiece?: number | null;
+  estimatedTotalPrice?: number | null;
+  quoteCurrency?: CurrencyCode;
+  quotationNotes?: string;
+  reviewedBy?: string;
+  quotedAt?: string | null;
+}
+
 export interface BlogPost {
   id: string;
   title: string;
@@ -198,4 +419,228 @@ export interface BlogPost {
   date: string;
   author: string;
   tags: string[];
+}
+
+export interface OrderTrackingSnapshot {
+  orderId: string;
+  orderConfirmationNumber: string;
+  customerFirstName?: string;
+  orderDate: string;
+  products: {
+    name: string;
+    quantity: number;
+    price: number;
+    size?: string;
+    color?: string;
+  }[];
+  totalQuantity: number;
+  subtotal?: number;
+  couponCode?: string;
+  couponDiscount?: number;
+  shippingAmount?: number;
+  amount: number;
+  paymentStatus: PaymentStatus;
+  status: string;
+  requiresProduction: boolean;
+  shippingCarrier: string;
+  trackingNumber: string;
+  trackingUrl: string;
+  estimatedDeliveryDate: string;
+  shippingDestination: string;
+  latestUpdate: string;
+  updatedAt: string;
+  statusHistory: {
+    status: string;
+    paymentStatus?: PaymentStatus;
+    timestamp: string;
+    note?: string;
+    carrier?: string;
+    trackingNumber?: string;
+  }[];
+}
+
+export type EmailLogStatus = 'sent' | 'failed' | 'not_configured' | 'skipped_duplicate';
+
+export interface EmailLogRecord {
+  id: string;
+  kind: 'order_event' | 'abandoned_cart' | 'test';
+  orderId?: string;
+  orderConfirmationNumber?: string;
+  cartId?: string;
+  event: string;
+  recipientEmail: string;
+  subject: string;
+  status: EmailLogStatus;
+  provider: string;
+  providerMessageId?: string | null;
+  error?: string | null;
+  attempts: number;
+  triggeredBy: string;
+  createdAt: string;
+  updatedAt: string;
+  payloadSnapshot?: Record<string, any> | null;
+}
+
+export interface CartSnapshotItem {
+  productId: string;
+  name: string;
+  price: number;
+  quantity: number;
+  image?: string;
+  category?: string;
+  size?: string;
+  color?: string;
+}
+
+export type TrackedCartStatus = 'active' | 'recovered' | 'dismissed';
+
+export interface TrackedCartRecord {
+  id: string;
+  customerType: 'user' | 'guest';
+  customerUid: string;
+  customerEmail: string;
+  customerName: string;
+  reminderConsent: boolean;
+  reminderConsentAt: string | null;
+  items: CartSnapshotItem[];
+  itemCount: number;
+  cartValue: number;
+  status: TrackedCartStatus;
+  recoveredOrderId: string;
+  recoveredAt: string | null;
+  reminderCount: number;
+  lastReminderAt: string | null;
+  adminNotes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AbandonedCartSettings {
+  inactivityMinutes: number;
+  reminderCooldownHours: number;
+  maxRemindersPerCart: number;
+  remindersEnabled: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface CouponRecord {
+  code: string;
+  description: string;
+  discountType: 'percentage' | 'fixed';
+  discountValue: number;
+  minOrderValue: number;
+  maxDiscountAmount: number | null;
+  startsAt: string | null;
+  expiresAt: string | null;
+  maxTotalUses: number | null;
+  perCustomerLimit: number | null;
+  applicableProductIds: string[];
+  applicableCategories: string[];
+  firstOrderOnly: boolean;
+  isActive: boolean;
+  usedCount: number;
+  totalDiscountGiven: number;
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string;
+}
+
+export interface CouponRedemptionRecord {
+  id: string;
+  orderId: string;
+  orderConfirmationNumber: string;
+  code: string;
+  customerEmail: string;
+  subtotal: number;
+  discountAmount: number;
+  createdAt: string;
+}
+
+export interface CouponValidationResult {
+  valid: boolean;
+  error?: string;
+  requiresEmailCheck?: boolean;
+  allPricesVerifiedInDb?: boolean;
+  couponSummary?: {
+    code: string;
+    discountType: 'percentage' | 'fixed';
+    discountValue: number;
+    maxDiscountAmount: number | null;
+    description: string;
+    firstOrderOnly: boolean;
+  };
+  subtotal?: number;
+  eligibleSubtotal?: number;
+  discountAmount?: number;
+  shippingAmount?: number;
+  finalTotal?: number;
+}
+
+export interface CustomerProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  referralCode: string;
+  referredByCode: string;
+  referredByUid: string;
+  rewardBalance: number;
+  totalEarned: number;
+  totalReferrals: number;
+  approvedReferrals: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReferralCodeRecord {
+  code: string;
+  referrerUid: string;
+  referrerFirstName: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export type ReferralStatus = 'pending' | 'approved' | 'rejected' | 'revoked';
+
+export interface ReferralRecord {
+  id: string;
+  orderId: string;
+  orderConfirmationNumber: string;
+  referralCode: string;
+  referrerUid: string;
+  referrerName: string;
+  referredUid: string;
+  referredEmail: string;
+  referredEmailMasked: string;
+  orderSubtotal: number;
+  orderAmount: number;
+  rewardType: 'fixed' | 'percentage' | null;
+  rewardAmount: number;
+  status: ReferralStatus;
+  adminNote: string;
+  reviewedBy: string;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReferralTransaction {
+  id: string;
+  referralId: string;
+  orderId: string;
+  referrerUid: string;
+  type: 'credit' | 'reversal';
+  amount: number;
+  description: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ReferralSettings {
+  isEnabled: boolean;
+  rewardType: 'fixed' | 'percentage';
+  rewardValue: number;
+  minOrderValue: number;
+  updatedAt?: string;
+  updatedBy?: string;
 }

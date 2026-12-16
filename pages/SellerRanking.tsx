@@ -1,6 +1,7 @@
 import React from 'react';
 import { useStore } from '../context/StoreContext';
 import { Award, CheckCircle, TrendingUp, ShieldCheck, Star, Zap, ShoppingBag, MessageCircle } from 'lucide-react';
+import SEO from '../components/SEO';
 
 const SellerRanking: React.FC = () => {
   const { language } = useStore();
@@ -48,6 +49,10 @@ const SellerRanking: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-24">
+      <SEO
+        title="Seller Ranking & Excellence Program"
+        description="Explore W-LORD MARKET seller ranks, requirements, and exclusive partner benefits for Standard, Silver, and Gold sportswear sellers."
+      />
       {/* Hero Section */}
       <div className="bg-gray-900 text-white py-32 px-4 relative overflow-hidden">
         <div className="absolute top-0 right-0 w-1/2 h-full bg-blue-600/10 rounded-full -mr-32 -mt-32 blur-3xl" />

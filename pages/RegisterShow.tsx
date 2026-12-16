@@ -4,6 +4,7 @@ import { useStore } from '../context/StoreContext';
 import { generateProfessionalLink } from '../services/routingUtils';
 import { hashPassword, generateSecureRandomPassword } from '../services/authUtils';
 import { Copy, Check, Eye, EyeOff, ShieldCheck, ArrowRight, Store, Key, User, Hash, AlertTriangle } from 'lucide-react';
+import SEO from '../components/SEO';
 
 interface RegistrationDetails {
   shopLink: string;
@@ -128,6 +129,7 @@ Store these credentials in a safe place. Your password is encrypted and will not
   if (registrationSuccess) {
     return (
       <div className="min-h-[85vh] flex items-center justify-center bg-gray-50 px-4 py-12">
+        <SEO title="Seller Account Created" description="Your W-LORD MARKET seller storefront registration is complete." noindex />
         <div className="bg-white p-6 md:p-10 rounded-[2.5rem] shadow-2xl max-w-xl w-full border border-blue-100 animate-fadeIn">
           {/* Header */}
           <div className="text-center mb-6">
@@ -339,6 +341,10 @@ Store these credentials in a safe place. Your password is encrypted and will not
 
   return (
     <div className="min-h-screen bg-gray-50 py-12 px-4 md:py-20">
+      <SEO
+        title="Become a Seller — Launch Your Storefront"
+        description="Register as a W-LORD MARKET seller partner and launch your own custom sportswear storefront backed by factory-direct Sialkot fulfillment."
+      />
       <div className="max-w-2xl mx-auto bg-white rounded-[2rem] md:rounded-[3rem] shadow-2xl p-8 md:p-16 border border-gray-100 animate-fadeIn">
         <div className="text-center mb-10">
           <div className="inline-block bg-blue-100 text-blue-600 px-4 py-1 rounded-full text-[10px] font-black uppercase tracking-widest mb-4">

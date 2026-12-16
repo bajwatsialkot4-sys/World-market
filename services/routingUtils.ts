@@ -8,7 +8,7 @@ const RESERVED_NAMES = [
   'products', 'ai-designer', 'contact', 'admin', 'cart', 'register-show', 'checkout', 'sport-store',
   'search', 'category', 'privacy-policy', 'shipping-policy', 'about-us', 'contact-us', 'faq',
   'track-order', 'terms', 'refund-policy', 'blog', 'seller', 'seller-login', 'seller-panel',
-  'seller-dashboard', 'seller-ranking', 'product'
+  'seller-dashboard', 'seller-ranking', 'product', 'request-sample', 'wholesale-quote', 'account'
 ];
 
 export const getEnvironmentMode = () => {

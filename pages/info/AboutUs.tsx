@@ -2,6 +2,7 @@ import React from 'react';
 import { useStore } from '../../context/StoreContext';
 import { useTranslation } from '../../src/translations';
 import { Globe, Factory, ShieldCheck, TrendingUp, Users, Award } from 'lucide-react';
+import SEO from '../../components/SEO';
 
 const AboutUs: React.FC = () => {
   const { language } = useStore();
@@ -9,6 +10,10 @@ const AboutUs: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-white pb-24">
+      <SEO
+        title="About Us"
+        description="Learn about W-LORD MARKET, connecting global buyers directly to verified Sialkot sportswear manufacturers with factory-direct pricing and worldwide shipping."
+      />
       {/* Hero Section */}
       <div className="bg-gray-900 text-white pt-32 pb-24 px-4 relative overflow-hidden">
         <div className="absolute top-0 right-0 w-96 h-96 bg-blue-600/20 rounded-full -mr-48 -mt-48 blur-3xl animate-pulse" />
