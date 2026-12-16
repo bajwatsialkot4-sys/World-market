@@ -8,6 +8,11 @@ import compression from 'compression';
 import type { Request, Response, NextFunction } from 'express';
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getFirestore, doc, getDoc, collection, getDocs } from 'firebase/firestore';
+import {
+  evaluateEmailConfig,
+  formatResendError
+} from './utils/emailConfig.ts';
+import type { DomainVerificationStatus } from './utils/emailConfig.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -210,7 +215,9 @@ const createRateLimiter = (bucketName: string, maxRequests: number, windowMs: nu
   };
 };
 
-// Periodic cleanup of expired rate buckets
+// Periodic cleanup of expired rate buckets and order-received dedupe entries
+const sentOrderReceivedCache = new Map<string, number>();
+
 setInterval(() => {
   const now = Date.now();
   for (const [key, hits] of rateBuckets.entries()) {
@@ -218,10 +225,10 @@ setInterval(() => {
     if (active.length === 0) rateBuckets.delete(key);
     else rateBuckets.set(key, active);
   }
+  for (const [key, ts] of sentOrderReceivedCache.entries()) {
+    if (now - ts > 30 * 60 * 1000) sentOrderReceivedCache.delete(key);
+  }
 }, 5 * 60 * 1000).unref();
-
-// In-memory dedupe set for order-received emails (prevents accidental double-sends on retries)
-const sentOrderReceivedCache = new Map<string, number>();
 
 // Helpers
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -274,26 +281,89 @@ const getBaseAppUrl = (req: Request): string => {
   return `${proto}://${host}`.replace(/\/$/, '');
 };
 
-const getEmailConfig = () => {
-  const apiKey = (process.env.RESEND_API_KEY || '').trim();
-  const from = (process.env.EMAIL_FROM || '').trim();
-  const domainMatch = from.match(/@([^\s>]+)/);
-  return {
-    apiKey,
-    from,
-    configured: Boolean(apiKey && from),
-    fromConfigured: Boolean(from),
-    fromDomain: domainMatch ? domainMatch[1].toLowerCase() : null
-  };
+const getEmailConfig = () =>
+  evaluateEmailConfig(
+    {
+      apiKey: process.env.RESEND_API_KEY,
+      from: process.env.EMAIL_FROM,
+      replyTo: process.env.EMAIL_REPLY_TO
+    },
+    SUPPORT_EMAIL
+  );
+
+const domainVerificationCache = new Map<
+  string,
+  { status: DomainVerificationStatus; expiresAt: number }
+>();
+
+const checkResendDomainVerification = async (
+  apiKey: string,
+  domain: string
+): Promise<DomainVerificationStatus> => {
+  const cacheKey = `${sha256Hex(apiKey).slice(0, 12)}:${domain.toLowerCase()}`;
+  const now = Date.now();
+  const cached = domainVerificationCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.status;
+  }
+
+  try {
+    const res = await fetch('https://api.resend.com/domains', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(4000)
+    });
+
+    if (res.status === 401 || res.status === 403) {
+      // Sending-only API keys cannot list domains; treat cleanly as unknown.
+      domainVerificationCache.set(cacheKey, { status: 'unknown', expiresAt: now + 60 * 1000 });
+      return 'unknown';
+    }
+    if (!res.ok) {
+      return 'unknown';
+    }
+
+    const payload = (await res.json().catch(() => null)) as {
+      data?: Array<{ name?: string; status?: string }>;
+    } | null;
+    const list = Array.isArray(payload?.data) ? payload.data : [];
+    const target = domain.toLowerCase();
+    const match = list.find((item) => String(item?.name || '').trim().toLowerCase() === target);
+
+    let status: DomainVerificationStatus = 'not_added';
+    if (match) {
+      const rawStatus = String(match.status || '').trim().toLowerCase();
+      if (rawStatus === 'verified') status = 'verified';
+      else if (rawStatus === 'pending' || rawStatus === 'partially_verified') status = 'pending';
+      else if (rawStatus === 'not_started') status = 'not_started';
+      else if (rawStatus === 'temporary_failure') status = 'temporary_failure';
+      else if (rawStatus === 'failed' || rawStatus === 'partially_failed') status = 'failed';
+      else status = 'unknown';
+    }
+
+    domainVerificationCache.set(cacheKey, { status, expiresAt: now + 60 * 1000 });
+    return status;
+  } catch {
+    return 'unknown';
+  }
 };
 
 interface SendEmailResult {
   sent: boolean;
   status: 'sent' | 'failed' | 'not_configured';
+  httpStatus: number;
   provider: 'resend';
   providerMessageId: string | null;
   error: string | null;
 }
+
+const toPublicSendResponse = (result: SendEmailResult) => ({
+  sent: result.sent,
+  status: result.status,
+  provider: result.provider,
+  providerMessageId: result.providerMessageId,
+  error: result.error
+});
 
 const sendViaResend = async (
   to: string,
@@ -302,17 +372,33 @@ const sendViaResend = async (
   text: string,
   idempotencyKey?: string
 ): Promise<SendEmailResult> => {
+  const cleanTo = normalizeEmail(to);
+  if (!EMAIL_REGEX.test(cleanTo) || /[\r\n\0]/.test(cleanTo)) {
+    return {
+      sent: false,
+      status: 'failed',
+      httpStatus: 400,
+      provider: 'resend',
+      providerMessageId: null,
+      error: 'Invalid recipient email address.'
+    };
+  }
+
   const cfg = getEmailConfig();
   if (!cfg.configured) {
     return {
       sent: false,
-      status: 'not_configured',
+      status: cfg.configStatus === 'not_configured' ? 'not_configured' : 'failed',
+      httpStatus: cfg.configHttpStatus,
       provider: 'resend',
       providerMessageId: null,
       error:
+        cfg.configError ||
         'Email provider is not configured. Set RESEND_API_KEY and EMAIL_FROM in your server environment variables.'
     };
   }
+
+  const safeSubject = String(subject || '').replace(/[\r\n\0]+/g, ' ').trim().slice(0, 250);
 
   try {
     const headers: Record<string, string> = {
@@ -320,52 +406,67 @@ const sendViaResend = async (
       'Content-Type': 'application/json'
     };
     if (idempotencyKey) {
-      headers['Idempotency-Key'] = idempotencyKey.slice(0, 200);
+      const cleanKey = idempotencyKey.replace(/[\r\n\0]+/g, '').slice(0, 200);
+      if (cleanKey) headers['Idempotency-Key'] = cleanKey;
     }
 
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers,
+      signal: AbortSignal.timeout(15000),
       body: JSON.stringify({
         from: cfg.from,
-        to: [to],
-        reply_to: SUPPORT_EMAIL,
-        subject,
+        to: [cleanTo],
+        reply_to: cfg.replyTo,
+        subject: safeSubject,
         html,
         text
       })
     });
 
-    const body = (await res.json().catch(() => ({}))) as {
-      id?: string;
-      message?: string;
-      name?: string;
-    };
+    const rawText = await res.text().catch(() => '');
+    let body: { id?: string; message?: string; name?: string } | null = null;
+    if (rawText) {
+      try {
+        body = JSON.parse(rawText) as { id?: string; message?: string; name?: string };
+      } catch {
+        body = null;
+      }
+    }
 
-    if (!res.ok || !body.id) {
+    const messageId = typeof body?.id === 'string' ? body.id.trim() : '';
+    if (!res.ok || !messageId) {
+      const mappedStatus =
+        res.status === 429 ? 429 : res.status >= 400 && res.status < 500 ? 422 : 502;
       return {
         sent: false,
         status: 'failed',
+        httpStatus: mappedStatus,
         provider: 'resend',
         providerMessageId: null,
-        error: body.message || `Email provider returned HTTP ${res.status}.`
+        error: formatResendError(res.status, body, cfg.fromDomain, cfg.replyTo)
       };
     }
 
     return {
       sent: true,
       status: 'sent',
+      httpStatus: 200,
       provider: 'resend',
-      providerMessageId: body.id,
+      providerMessageId: messageId,
       error: null
     };
   } catch (err: any) {
+    const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
     return {
       sent: false,
       status: 'failed',
+      httpStatus: isTimeout ? 504 : 502,
       provider: 'resend',
       providerMessageId: null,
-      error: err?.message || 'Network error while contacting email provider.'
+      error: isTimeout
+        ? 'Timed out while contacting Resend email API. Please retry.'
+        : err?.message || 'Network error while contacting email provider.'
     };
   }
 };
@@ -1459,89 +1560,185 @@ async function startServer() {
     }
   });
 
-  // 3. Email Provider Status (Admin only)
-  app.get('/api/email/status', requireVerifiedAdmin, (_req, res) => {
+  // 3. Email Provider Status (Admin only — never exposes secret values)
+  app.get('/api/email/status', requireVerifiedAdmin, async (_req, res) => {
     const cfg = getEmailConfig();
+    let domainVerification: DomainVerificationStatus = 'unknown';
+
+    if (cfg.fromBlockedDomain) {
+      domainVerification = 'blocked';
+    } else if (cfg.isSandboxSender) {
+      domainVerification = 'sandbox';
+    } else if (cfg.configured && cfg.fromDomain) {
+      domainVerification = await checkResendDomainVerification(cfg.apiKey, cfg.fromDomain);
+    }
+
     res.json({
       configured: cfg.configured,
       provider: 'resend',
+      apiKeyConfigured: cfg.apiKeyConfigured,
+      apiKeyWarning: cfg.apiKeyWarning,
       fromConfigured: cfg.fromConfigured,
-      fromDomain: cfg.fromDomain
+      fromValid: cfg.fromValid,
+      fromBlockedDomain: cfg.fromBlockedDomain,
+      fromDomain: cfg.fromDomain,
+      isSandboxSender: cfg.isSandboxSender,
+      replyTo: cfg.replyTo,
+      replyToInvalid: cfg.replyToInvalid,
+      configError: cfg.configError,
+      domainVerification
     });
   });
 
-  // 4. Order Received Email (called after checkout; verifies the real freshly created orderTracking doc in Firestore)
-  app.post('/api/email/order-received', orderReceivedLimiter, async (req, res) => {
-    try {
-      const orderId = normalizeOrderKey(req.body?.orderId || '');
-      const customerEmail = normalizeEmail(req.body?.customerEmail || '');
-      if (!orderId || !EMAIL_REGEX.test(customerEmail)) {
-        res.status(400).json({ sent: false, status: 'failed', error: 'Invalid order details.' });
-        return;
-      }
+  // 4. Order Received Email (called after checkout; verifies the real freshly created order in Firestore)
+  app.post(
+    ['/api/email/order-received', '/api/email/order_received'],
+    orderReceivedLimiter,
+    async (req, res) => {
+      try {
+        const rawOrderId = typeof req.body?.orderId === 'string' ? req.body.orderId.trim() : '';
+        const rawConfirmationNumber =
+          typeof req.body?.orderConfirmationNumber === 'string'
+            ? req.body.orderConfirmationNumber.trim()
+            : '';
+        const orderId = normalizeOrderKey(rawOrderId);
+        const confirmationKey = normalizeOrderKey(rawConfirmationNumber);
+        const customerEmail = normalizeEmail(req.body?.customerEmail || '');
 
-      const dedupeKey = `${orderId}:${customerEmail}`;
-      if (sentOrderReceivedCache.has(dedupeKey)) {
-        res.json({ sent: false, status: 'skipped_duplicate', error: 'Order received email already sent.' });
-        return;
-      }
+        if ((!orderId && !confirmationKey) || rawOrderId.length > 128 || !EMAIL_REGEX.test(customerEmail)) {
+          res.status(400).json({ sent: false, status: 'failed', error: 'Invalid order details.' });
+          return;
+        }
 
-      const lookupHash = sha256Hex(`${orderId}|${customerEmail}`);
-      const snap = await getDoc(doc(db, 'orderTracking', lookupHash));
-      if (!snap.exists()) {
-        res.status(404).json({ sent: false, status: 'failed', error: 'Matching order not found.' });
-        return;
-      }
+        const candidateKeys = Array.from(new Set([orderId, confirmationKey].filter(Boolean)));
+        for (const key of candidateKeys) {
+          if (sentOrderReceivedCache.has(`${key}:${customerEmail}`)) {
+            res.json({
+              sent: false,
+              status: 'skipped_duplicate',
+              error: 'Order received email already sent.'
+            });
+            return;
+          }
+        }
 
-      const data = snap.data();
-      const createdMs = toMillis(data.orderDate) || toMillis(data.updatedAt) || 0;
-      if (Date.now() - createdMs > 15 * 60 * 1000) {
-        res.status(403).json({
-          sent: false,
-          status: 'failed',
-          error: 'Order confirmation email window has expired. Admin can resend from Order Management.'
-        });
-        return;
-      }
+        let orderData: Record<string, any> | null = null;
+        for (const key of candidateKeys) {
+          const lookupHash = sha256Hex(`${key}|${customerEmail}`);
+          const snap = await getDoc(doc(db, 'orderTracking', lookupHash));
+          if (snap.exists()) {
+            orderData = snap.data() as Record<string, any>;
+            break;
+          }
+        }
 
-      const rendered = renderOrderEmail(
-        'order_received',
-        {
-          orderId: String(data.orderId || orderId),
-          orderConfirmationNumber: String(data.orderConfirmationNumber || ''),
-          customerName: String(data.customerFirstName || req.body?.customerName || 'Valued Customer').slice(0, 100),
+        // Fallback to sales/{rawOrderId} if orderTracking sync failed or has not propagated yet.
+        // Requires an exact email match and leaks no order details on mismatch.
+        if (!orderData && /^[a-zA-Z0-9_-]{1,128}$/.test(rawOrderId)) {
+          try {
+            const saleSnap = await getDoc(doc(db, 'sales', rawOrderId));
+            if (saleSnap.exists()) {
+              const sale = saleSnap.data() as Record<string, any>;
+              if (normalizeEmail(String(sale.customerEmail || '')) === customerEmail) {
+                const destinationParts = [sale.customerCity, sale.customerCountry]
+                  .map((v) => String(v || '').trim())
+                  .filter((v) => v && v.toUpperCase() !== 'N/A');
+                orderData = {
+                  orderId: saleSnap.id,
+                  orderConfirmationNumber:
+                    sale.orderConfirmationNumber || `WL-${saleSnap.id.slice(-6).toUpperCase()}`,
+                  customerFirstName: String(sale.customerName || '').trim().split(/\s+/)[0] || '',
+                  orderDate: sale.date || sale.updatedAt || '',
+                  updatedAt: sale.updatedAt || sale.date || '',
+                  status: sale.status || 'Order Received',
+                  paymentStatus: sale.paymentStatus || 'Pending',
+                  subtotal: sale.subtotal,
+                  couponCode: sale.couponCode || '',
+                  couponDiscount: sale.couponDiscount || 0,
+                  shippingAmount: sale.shippingAmount,
+                  amount: sale.amount || 0,
+                  products: Array.isArray(sale.products) ? sale.products : [],
+                  shippingDestination: destinationParts.join(', ')
+                };
+              }
+            }
+          } catch {
+            // If sales collection read is restricted, leave orderData as null.
+          }
+        }
+
+        if (!orderData) {
+          res.status(404).json({ sent: false, status: 'failed', error: 'Matching order not found.' });
+          return;
+        }
+
+        const resolvedOrderId = String(orderData.orderId || rawOrderId || orderId);
+        const canonicalDedupeKey = `${normalizeOrderKey(resolvedOrderId)}:${customerEmail}`;
+        if (sentOrderReceivedCache.has(canonicalDedupeKey)) {
+          res.json({
+            sent: false,
+            status: 'skipped_duplicate',
+            error: 'Order received email already sent.'
+          });
+          return;
+        }
+
+        const createdMs = toMillis(orderData.orderDate) || toMillis(orderData.updatedAt) || 0;
+        if (!createdMs || Date.now() - createdMs > 15 * 60 * 1000) {
+          res.status(403).json({
+            sent: false,
+            status: 'failed',
+            error: 'Order confirmation email window has expired. Admin can resend from Order Management.'
+          });
+          return;
+        }
+
+        const rendered = renderOrderEmail(
+          'order_received',
+          {
+            orderId: resolvedOrderId,
+            orderConfirmationNumber: String(orderData.orderConfirmationNumber || ''),
+            customerName: String(
+              orderData.customerFirstName || req.body?.customerName || 'Valued Customer'
+            ).slice(0, 100),
+            customerEmail,
+            orderDate: String(orderData.orderDate || new Date().toISOString()),
+            status: String(orderData.status || 'Order Received'),
+            paymentStatus: String(orderData.paymentStatus || 'Pending'),
+            subtotal: typeof orderData.subtotal === 'number' ? orderData.subtotal : undefined,
+            couponCode: orderData.couponCode || '',
+            couponDiscount: typeof orderData.couponDiscount === 'number' ? orderData.couponDiscount : 0,
+            shippingAmount:
+              typeof orderData.shippingAmount === 'number' ? orderData.shippingAmount : undefined,
+            amount: Number(orderData.amount || 0),
+            products: Array.isArray(orderData.products) ? orderData.products : [],
+            destination: String(orderData.shippingDestination || '')
+          },
+          getBaseAppUrl(req)
+        );
+
+        const result = await sendViaResend(
           customerEmail,
-          orderDate: String(data.orderDate || new Date().toISOString()),
-          status: String(data.status || 'Order Received'),
-          paymentStatus: String(data.paymentStatus || 'Pending'),
-          subtotal: typeof data.subtotal === 'number' ? data.subtotal : undefined,
-          couponCode: data.couponCode || '',
-          couponDiscount: typeof data.couponDiscount === 'number' ? data.couponDiscount : 0,
-          shippingAmount: typeof data.shippingAmount === 'number' ? data.shippingAmount : undefined,
-          amount: Number(data.amount || 0),
-          products: Array.isArray(data.products) ? data.products : [],
-          destination: String(data.shippingDestination || '')
-        },
-        getBaseAppUrl(req)
-      );
+          rendered.subject,
+          rendered.html,
+          rendered.text,
+          `order-received-${resolvedOrderId}`
+        );
 
-      const result = await sendViaResend(
-        customerEmail,
-        rendered.subject,
-        rendered.html,
-        rendered.text,
-        `order-received-${data.orderId || orderId}`
-      );
-
-      if (result.sent) {
-        sentOrderReceivedCache.set(dedupeKey, Date.now());
+        if (result.sent) {
+          const sentAt = Date.now();
+          sentOrderReceivedCache.set(canonicalDedupeKey, sentAt);
+          for (const key of candidateKeys) {
+            sentOrderReceivedCache.set(`${key}:${customerEmail}`, sentAt);
+          }
+        }
+        res.status(result.httpStatus).json({ ...toPublicSendResponse(result), subject: rendered.subject });
+      } catch (err: any) {
+        console.error('Order received email error:', err?.message || err);
+        res.status(500).json({ sent: false, status: 'failed', error: 'Failed to process email request.' });
       }
-      res.json({ ...result, subject: rendered.subject });
-    } catch (err: any) {
-      console.error('Order received email error:', err?.message || err);
-      res.status(500).json({ sent: false, status: 'failed', error: 'Failed to process email request.' });
     }
-  });
+  );
 
   // 5. Admin Order Event Email (all 9 events + safe retries)
   app.post('/api/email/order-event', requireVerifiedAdmin, adminEmailLimiter, async (req, res) => {
@@ -1572,7 +1769,7 @@ async function startServer() {
         rendered.text,
         idempotencyKey
       );
-      res.json({ ...result, subject: rendered.subject });
+      res.status(result.httpStatus).json({ ...toPublicSendResponse(result), subject: rendered.subject });
     } catch (err: any) {
       console.error('Order event email error:', err?.message || err);
       res.status(500).json({ sent: false, status: 'failed', error: 'Failed to send order email.' });
@@ -1621,7 +1818,7 @@ async function startServer() {
         rendered.text,
         idempotencyKey
       );
-      res.json({ ...result, subject: rendered.subject });
+      res.status(result.httpStatus).json({ ...toPublicSendResponse(result), subject: rendered.subject });
     } catch (err: any) {
       console.error('Abandoned cart email error:', err?.message || err);
       res.status(500).json({ sent: false, status: 'failed', error: 'Failed to send reminder email.' });
@@ -1649,7 +1846,7 @@ async function startServer() {
         html,
         `${BRAND_NAME}: Email configuration verified at ${new Date().toISOString()}.`
       );
-      res.json({ ...result, to, subject });
+      res.status(result.httpStatus).json({ ...toPublicSendResponse(result), to, subject });
     } catch (err: any) {
       res.status(500).json({ sent: false, status: 'failed', error: err?.message || 'Test email failed.' });
     }
@@ -1704,6 +1901,19 @@ async function startServer() {
       console.error('Referral calculation error:', err?.message || err);
       res.status(500).json({ error: 'Unable to calculate referral reward.' });
     }
+  });
+
+  // JSON 404 catch-all and malformed-JSON error handler for /api/* routes
+  app.all('/api/{*splat}', (_req, res) => {
+    res.status(404).json({ sent: false, status: 'failed', error: 'API endpoint not found.' });
+  });
+
+  app.use('/api', (err: any, _req: Request, res: Response, next: NextFunction) => {
+    if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+      res.status(400).json({ sent: false, status: 'failed', error: 'Invalid JSON request body.' });
+      return;
+    }
+    next(err);
   });
 
   // Mount Vite dev middleware in development or serve built dist/ in production

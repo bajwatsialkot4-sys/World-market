@@ -665,7 +665,8 @@ const AdminOrderTrackingSection: React.FC<AdminOrderTrackingSectionProps> = ({
                   <p className="text-[11px] text-gray-600 truncate mt-0.5">To: {log.recipientEmail}</p>
                   {log.error && <p className="text-[11px] text-red-600 mt-0.5">{log.error}</p>}
                 </div>
-                {(log.status === 'failed' || log.status === 'not_configured') && log.payloadSnapshot && (
+                {(log.status === 'failed' || log.status === 'not_configured') &&
+                  (Boolean(log.payloadSnapshot) || (log.kind === 'order_event' && Boolean(log.orderId))) && (
                   <button
                     type="button"
                     disabled={retryingLogId === log.id}

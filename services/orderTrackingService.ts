@@ -21,6 +21,57 @@ import {
   PaymentStatus,
   SaleRecord
 } from '../types';
+import {
+  resolveEmailLogStatus,
+  type DomainVerificationStatus
+} from '../utils/emailConfig';
+
+export { resolveEmailLogStatus };
+export type { DomainVerificationStatus };
+
+export interface EmailServiceStatus {
+  configured: boolean;
+  provider: string;
+  apiKeyConfigured: boolean;
+  apiKeyWarning: string | null;
+  fromConfigured: boolean;
+  fromValid: boolean;
+  fromBlockedDomain: boolean;
+  fromDomain: string | null;
+  isSandboxSender: boolean;
+  replyTo: string;
+  replyToInvalid: boolean;
+  configError: string | null;
+  domainVerification: DomainVerificationStatus;
+}
+
+export const parseApiJsonResponse = async (res: Response): Promise<Record<string, any>> => {
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const rawText = await res.text().catch(() => '');
+  if (rawText) {
+    try {
+      const parsed = JSON.parse(rawText);
+      if (parsed && typeof parsed === 'object') {
+        return parsed as Record<string, any>;
+      }
+    } catch {
+      // Fall through to structured error
+    }
+  }
+  if (res.status === 404 && !contentType.includes('application/json')) {
+    return {
+      sent: false,
+      status: 'failed',
+      error:
+        'HTTP 404: Email API route was not found on the server. Make sure the backend server is running and the latest build is published.'
+    };
+  }
+  return {
+    sent: false,
+    status: 'failed',
+    error: `HTTP ${res.status}${!contentType.includes('application/json') ? ' (unexpected non-JSON server response)' : ''}`
+  };
+};
 
 export const PRIMARY_ORDER_STEPS: OrderStatus[] = [
   'Order Received',
@@ -59,6 +110,9 @@ export const ORDER_EMAIL_EVENT_LABELS: Record<OrderEmailEvent, string> = {
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const sha256Hex = async (value: string): Promise<string> => {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error('Web Crypto API is unavailable in this browser context.');
+  }
   const data = new TextEncoder().encode(value);
   const hashBuffer = await crypto.subtle.digest('SHA-256', data);
   return Array.from(new Uint8Array(hashBuffer))
@@ -229,12 +283,23 @@ export const syncOrderTrackingDocs = async (order: SaleRecord): Promise<void> =>
     keys.add(normalizeOrderKey(snapshot.orderConfirmationNumber));
   }
 
-  const batch = writeBatch(db);
-  for (const key of keys) {
-    const hash = await sha256Hex(`${key}|${email}`);
-    batch.set(doc(db, 'orderTracking', hash), snapshot);
+  const commitSnapshot = async () => {
+    const batch = writeBatch(db);
+    for (const key of keys) {
+      const hash = await sha256Hex(`${key}|${email}`);
+      batch.set(doc(db, 'orderTracking', hash), snapshot);
+    }
+    await batch.commit();
+  };
+
+  try {
+    await commitSnapshot();
+  } catch (firstErr) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await commitSnapshot().catch(() => {
+      throw firstErr;
+    });
   }
-  await batch.commit();
 };
 
 export const backfillOrderTrackingIndex = async (
@@ -394,40 +459,55 @@ export const updateOrderTracking = async (
   return updatedOrder;
 };
 
-export const buildOrderEmailPayload = (order: SaleRecord, customerNote?: string) => ({
-  orderId: order.id,
-  orderConfirmationNumber:
-    order.orderConfirmationNumber || `WL-${order.id.slice(-6).toUpperCase()}`,
-  customerName: order.customerName || 'Valued Customer',
-  customerEmail: normalizeEmail(order.customerEmail),
-  orderDate: order.date,
-  status: normalizeTimelineStatus(order.status),
-  paymentStatus: derivePaymentStatus(order),
-  subtotal: typeof order.subtotal === 'number' ? order.subtotal : undefined,
-  couponCode: order.couponCode || '',
-  couponDiscount: typeof order.couponDiscount === 'number' ? order.couponDiscount : 0,
-  shippingAmount: typeof order.shippingAmount === 'number' ? order.shippingAmount : undefined,
-  amount: Number(order.amount || 0),
-  products: (order.products || []).map((p) => ({
-    name: p.name,
-    quantity: p.quantity,
-    price: p.price,
-    size: p.size,
-    color: p.color
-  })),
-  shippingCarrier: order.shippingCarrier || '',
-  trackingNumber: order.trackingNumber || '',
-  trackingUrl: order.trackingUrl || '',
-  estimatedDeliveryDate: order.estimatedDeliveryDate || '',
-  customerNote: customerNote || order.latestCustomerNote || '',
-  destination: [order.customerCity, order.customerCountry]
-    .filter((v) => v && v.toUpperCase() !== 'N/A')
-    .join(', ')
-});
+export const buildOrderEmailPayload = (order: SaleRecord, customerNote?: string) => {
+  const payload: Record<string, any> = {
+    orderId: order.id,
+    orderConfirmationNumber:
+      order.orderConfirmationNumber || `WL-${order.id.slice(-6).toUpperCase()}`,
+    customerName: order.customerName || 'Valued Customer',
+    customerEmail: normalizeEmail(order.customerEmail),
+    orderDate: order.date || new Date().toISOString(),
+    status: normalizeTimelineStatus(order.status),
+    paymentStatus: derivePaymentStatus(order),
+    couponCode: order.couponCode || '',
+    couponDiscount: typeof order.couponDiscount === 'number' ? order.couponDiscount : 0,
+    amount: Number(order.amount || 0),
+    products: (order.products || []).map((p) => {
+      const item: Record<string, any> = {
+        name: p.name,
+        quantity: p.quantity,
+        price: p.price
+      };
+      if (p.size) item.size = p.size;
+      if (p.color) item.color = p.color;
+      return item;
+    }),
+    shippingCarrier: order.shippingCarrier || '',
+    trackingNumber: order.trackingNumber || '',
+    trackingUrl: order.trackingUrl || '',
+    estimatedDeliveryDate: order.estimatedDeliveryDate || '',
+    customerNote: customerNote || order.latestCustomerNote || '',
+    destination: [order.customerCity, order.customerCountry]
+      .filter((v) => v && v.toUpperCase() !== 'N/A')
+      .join(', ')
+  };
+  if (typeof order.subtotal === 'number' && Number.isFinite(order.subtotal)) {
+    payload.subtotal = order.subtotal;
+  }
+  if (typeof order.shippingAmount === 'number' && Number.isFinite(order.shippingAmount)) {
+    payload.shippingAmount = order.shippingAmount;
+  }
+  return payload;
+};
 
 export const triggerOrderReceivedEmail = async (order: SaleRecord): Promise<void> => {
   const email = normalizeEmail(order.customerEmail);
   if (!EMAIL_REGEX.test(email)) return;
+
+  const confirmationNumber =
+    order.orderConfirmationNumber || `WL-${order.id.slice(-6).toUpperCase()}`;
+  let resOk = false;
+  let data: Record<string, any>;
 
   try {
     const res = await fetch('/api/email/order-received', {
@@ -435,42 +515,54 @@ export const triggerOrderReceivedEmail = async (order: SaleRecord): Promise<void
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         orderId: order.id,
+        orderConfirmationNumber: confirmationNumber,
         customerEmail: email,
         customerName: order.customerName
       })
     });
-    const data = await res.json().catch(() => ({
+    resOk = res.ok;
+    data = await parseApiJsonResponse(res);
+  } catch (err: any) {
+    console.warn('Order received email trigger failed:', err);
+    resOk = false;
+    data = {
       sent: false,
       status: 'failed',
-      error: 'Invalid server response'
-    }));
-
-    const now = new Date().toISOString();
-    const logId = getEmailEventLogId(order.id, 'order_received');
-    const logDoc: Record<string, any> = {
-      id: logId,
-      kind: 'order_event',
-      orderId: order.id,
-      orderConfirmationNumber:
-        order.orderConfirmationNumber || `WL-${order.id.slice(-6).toUpperCase()}`,
-      event: 'order_received',
-      recipientEmail: email,
-      subject: String(data.subject || `Order Received — ${order.orderConfirmationNumber || order.id}`).slice(0, 250),
-      status: ['sent', 'failed', 'not_configured', 'skipped_duplicate'].includes(data.status)
-        ? data.status
-        : 'failed',
-      provider: 'resend',
-      providerMessageId: data.providerMessageId || null,
-      error: data.error ? String(data.error).slice(0, 500) : null,
-      attempts: 1,
-      triggeredBy: 'checkout',
-      createdAt: now,
-      updatedAt: now
+      error: err?.message ? `Network error: ${err.message}` : 'Network error while reaching email API.'
     };
-    await setDoc(doc(db, 'emailLogs', logId), logDoc).catch(() => {});
-  } catch (err) {
-    console.warn('Order received email trigger failed:', err);
   }
+
+  const status = resolveEmailLogStatus(resOk, data);
+  const errorMessage =
+    status === 'sent'
+      ? null
+      : String(
+          data.error ||
+            (status === 'failed'
+              ? 'Email delivery failed without a confirmation ID from the provider.'
+              : '')
+        ).slice(0, 500) || null;
+
+  const now = new Date().toISOString();
+  const logId = getEmailEventLogId(order.id, 'order_received');
+  const logDoc: Record<string, any> = {
+    id: logId,
+    kind: 'order_event',
+    orderId: order.id,
+    orderConfirmationNumber: confirmationNumber,
+    event: 'order_received',
+    recipientEmail: email,
+    subject: String(data.subject || `Order Received — ${confirmationNumber}`).slice(0, 250),
+    status,
+    provider: 'resend',
+    providerMessageId: status === 'sent' && typeof data.providerMessageId === 'string' ? data.providerMessageId.trim() : null,
+    error: errorMessage,
+    attempts: 1,
+    triggeredBy: 'checkout',
+    createdAt: now,
+    updatedAt: now
+  };
+  await setDoc(doc(db, 'emailLogs', logId), logDoc).catch(() => {});
 };
 
 export const sendOrderEventEmail = async (
@@ -512,25 +604,40 @@ export const sendOrderEventEmail = async (
     ...(await getAdminAuthHeader())
   };
 
-  const res = await fetch('/api/email/order-event', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      event,
-      order: payload,
-      idempotencyKey: `${logId}_try_${existingAttempts + 1}_${event === 'tracking_updated' ? order.trackingNumber || '' : '1'}`
-    })
-  });
-  const data = await res.json().catch(() => ({
-    sent: false,
-    status: 'failed',
-    error: `HTTP ${res.status}`
-  }));
+  let resOk = false;
+  let data: Record<string, any>;
+  try {
+    const res = await fetch('/api/email/order-event', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        event,
+        order: payload,
+        idempotencyKey: `${logId}_try_${existingAttempts + 1}_${event === 'tracking_updated' ? order.trackingNumber || '' : '1'}`
+      })
+    });
+    resOk = res.ok;
+    data = await parseApiJsonResponse(res);
+  } catch (err: any) {
+    resOk = false;
+    data = {
+      sent: false,
+      status: 'failed',
+      error: err?.message ? `Network error: ${err.message}` : 'Network error while reaching email API.'
+    };
+  }
 
   const now = new Date().toISOString();
-  const status = ['sent', 'failed', 'not_configured', 'skipped_duplicate'].includes(data.status)
-    ? data.status
-    : 'failed';
+  const status = resolveEmailLogStatus(resOk, data);
+  const isSent = status === 'sent';
+  const errorMessage = isSent
+    ? null
+    : String(
+        data.error ||
+          (status === 'failed'
+            ? 'Email delivery failed without a confirmation ID from the provider.'
+            : '')
+      ).slice(0, 500) || null;
 
   const record: EmailLogRecord = {
     id: logId,
@@ -542,11 +649,11 @@ export const sendOrderEventEmail = async (
     subject: String(data.subject || `${ORDER_EMAIL_EVENT_LABELS[event]} — ${payload.orderConfirmationNumber}`).slice(0, 250),
     status,
     provider: 'resend',
-    providerMessageId: data.providerMessageId || null,
-    error: data.error ? String(data.error).slice(0, 500) : null,
+    providerMessageId: isSent && typeof data.providerMessageId === 'string' ? data.providerMessageId.trim() : null,
+    error: errorMessage,
     attempts: existingAttempts + 1,
     triggeredBy: adminEmail || 'admin',
-    createdAt: existingAttempts > 0 ? undefined as any : now,
+    createdAt: existingAttempts > 0 ? (undefined as any) : now,
     updatedAt: now,
     payloadSnapshot: payload
   };
@@ -558,7 +665,12 @@ export const sendOrderEventEmail = async (
     await updateDoc(logRef, rest as Record<string, any>);
   }
 
-  return { sent: Boolean(data.sent), status, error: data.error || undefined };
+  return {
+    sent: isSent,
+    status,
+    skippedDuplicate: status === 'skipped_duplicate' || undefined,
+    error: errorMessage || undefined
+  };
 };
 
 export const retryEmailLog = async (
@@ -572,48 +684,102 @@ export const retryEmailLog = async (
 
   let endpoint = '/api/email/order-event';
   let body: Record<string, any> = {};
+  let resolvedOrderSnapshot: Record<string, any> | null = log.payloadSnapshot || null;
 
   if (log.kind === 'order_event') {
+    if (!resolvedOrderSnapshot && log.orderId) {
+      const saleSnap = await getDoc(doc(db, 'sales', log.orderId));
+      if (!saleSnap.exists()) {
+        return {
+          sent: false,
+          status: 'failed',
+          error: 'Original order record could not be found in Firestore.'
+        };
+      }
+      const saleRecord = { id: saleSnap.id, ...(saleSnap.data() as any) } as SaleRecord;
+      const email = normalizeEmail(saleRecord.customerEmail);
+      if (!EMAIL_REGEX.test(email)) {
+        return {
+          sent: false,
+          status: 'failed',
+          error: 'Order does not have a valid customer email address.'
+        };
+      }
+      resolvedOrderSnapshot = buildOrderEmailPayload(saleRecord);
+    }
+
+    if (!resolvedOrderSnapshot) {
+      return {
+        sent: false,
+        status: 'failed',
+        error: 'Original email payload is unavailable. Open the order and trigger the email directly.'
+      };
+    }
+
     endpoint = '/api/email/order-event';
     body = {
       event: log.event,
-      order: log.payloadSnapshot,
+      order: resolvedOrderSnapshot,
       idempotencyKey: `${log.id}_retry_${(log.attempts || 0) + 1}`
     };
   } else if (log.kind === 'abandoned_cart') {
+    if (!log.payloadSnapshot) {
+      return {
+        sent: false,
+        status: 'failed',
+        error: 'Original email payload is unavailable for this abandoned cart reminder.'
+      };
+    }
     endpoint = '/api/email/abandoned-cart';
     body = {
-      ...(log.payloadSnapshot || {}),
+      ...log.payloadSnapshot,
       idempotencyKey: `${log.id}_retry_${(log.attempts || 0) + 1}`
     };
   } else {
     return { sent: false, status: 'failed', error: 'Only order and abandoned cart emails can be retried.' };
   }
 
-  if (!log.payloadSnapshot) {
-    return {
+  let resOk = false;
+  let data: Record<string, any>;
+  try {
+    const res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
+    resOk = res.ok;
+    data = await parseApiJsonResponse(res);
+  } catch (err: any) {
+    resOk = false;
+    data = {
       sent: false,
       status: 'failed',
-      error: 'Original email payload is unavailable. Open the order and trigger the email directly.'
+      error: err?.message ? `Network error: ${err.message}` : 'Network error while reaching email API.'
     };
   }
 
-  const res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
-  const data = await res.json().catch(() => ({ sent: false, status: 'failed', error: `HTTP ${res.status}` }));
-  const status = ['sent', 'failed', 'not_configured', 'skipped_duplicate'].includes(data.status)
-    ? data.status
-    : 'failed';
+  const status = resolveEmailLogStatus(resOk, data);
+  const isSent = status === 'sent';
+  const errorMessage = isSent
+    ? null
+    : String(
+        data.error ||
+          (status === 'failed'
+            ? 'Email delivery failed without a confirmation ID from the provider.'
+            : '')
+      ).slice(0, 500) || null;
 
-  await updateDoc(doc(db, 'emailLogs', log.id), {
+  const updatePayload: Record<string, any> = {
     status,
-    providerMessageId: data.providerMessageId || null,
-    error: data.error ? String(data.error).slice(0, 500) : null,
+    providerMessageId: isSent && typeof data.providerMessageId === 'string' ? data.providerMessageId.trim() : null,
+    error: errorMessage,
     attempts: (log.attempts || 0) + 1,
     triggeredBy: adminEmail || 'admin',
     updatedAt: new Date().toISOString()
-  });
+  };
+  if (log.kind === 'order_event' && !log.payloadSnapshot && resolvedOrderSnapshot) {
+    updatePayload.payloadSnapshot = resolvedOrderSnapshot;
+  }
 
-  return { sent: Boolean(data.sent), status, error: data.error || undefined };
+  await updateDoc(doc(db, 'emailLogs', log.id), updatePayload);
+
+  return { sent: isSent, status, error: errorMessage || undefined };
 };
 
 export const subscribeEmailLogs = (
@@ -633,18 +799,14 @@ export const subscribeEmailLogs = (
   );
 };
 
-export const getEmailServiceStatus = async (): Promise<{
-  configured: boolean;
-  provider: string;
-  fromConfigured: boolean;
-  fromDomain: string | null;
-}> => {
+export const getEmailServiceStatus = async (): Promise<EmailServiceStatus> => {
   const headers = await getAdminAuthHeader();
   const res = await fetch('/api/email/status', { headers });
+  const data = await parseApiJsonResponse(res);
   if (!res.ok) {
-    throw new Error('Could not check email service status.');
+    throw new Error(String(data.error || `Could not check email service status (HTTP ${res.status}).`));
   }
-  return res.json();
+  return data as EmailServiceStatus;
 };
 
 export const sendTestEmail = async (): Promise<{ sent: boolean; status: string; to?: string; error?: string }> => {
@@ -652,6 +814,27 @@ export const sendTestEmail = async (): Promise<{ sent: boolean; status: string; 
     'Content-Type': 'application/json',
     ...(await getAdminAuthHeader())
   };
-  const res = await fetch('/api/email/test', { method: 'POST', headers });
-  return res.json().catch(() => ({ sent: false, status: 'failed', error: `HTTP ${res.status}` }));
+  let resOk = false;
+  let data: Record<string, any>;
+  try {
+    const res = await fetch('/api/email/test', { method: 'POST', headers });
+    resOk = res.ok;
+    data = await parseApiJsonResponse(res);
+  } catch (err: any) {
+    return {
+      sent: false,
+      status: 'failed',
+      error: err?.message ? `Network error: ${err.message}` : 'Network error while reaching email API.'
+    };
+  }
+  const status = resolveEmailLogStatus(resOk, data);
+  return {
+    sent: status === 'sent',
+    status,
+    to: typeof data.to === 'string' ? data.to : undefined,
+    error:
+      status === 'sent'
+        ? undefined
+        : String(data.error || 'Test email failed without a confirmation ID from the provider.')
+  };
 };

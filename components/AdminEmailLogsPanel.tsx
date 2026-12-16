@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { EmailLogRecord } from '../types';
 import {
+  EmailServiceStatus,
   getEmailServiceStatus,
   retryEmailLog,
   sendTestEmail
@@ -51,12 +52,7 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
   adminEmail,
   onToast
 }) => {
-  const [serviceStatus, setServiceStatus] = useState<{
-    configured: boolean;
-    provider: string;
-    fromConfigured: boolean;
-    fromDomain: string | null;
-  } | null>(null);
+  const [serviceStatus, setServiceStatus] = useState<EmailServiceStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [sendingTest, setSendingTest] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
@@ -168,35 +164,102 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
       {/* Service Configuration Status Banner */}
       {statusError ? (
         <div className="bg-red-50 border border-red-200 rounded-2xl p-4 text-xs text-red-800 flex items-center gap-2">
-          <AlertCircle size={16} />
+          <AlertCircle size={16} className="shrink-0" />
           <span>{statusError}</span>
         </div>
-      ) : serviceStatus?.configured ? (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3 text-xs text-emerald-900">
-          <CheckCircle2 size={20} className="text-emerald-600 shrink-0" />
-          <div>
-            <p className="font-black uppercase">Email Service Configured (Resend)</p>
-            <p className="text-emerald-800 mt-0.5">
-              Sender domain: <strong className="font-mono">{serviceStatus.fromDomain || 'configured'}</strong>. Emails are sent only after Resend confirms delivery with a message ID.
+      ) : !serviceStatus ? (
+        <div className="bg-gray-50 border border-gray-200 rounded-2xl p-4 text-xs text-gray-600 flex items-center gap-2">
+          <Loader2 size={16} className="animate-spin shrink-0" />
+          <span>Checking email service configuration...</span>
+        </div>
+      ) : serviceStatus.fromBlockedDomain ||
+        (serviceStatus.fromConfigured && !serviceStatus.fromValid) ? (
+        <div className="bg-red-50 border border-red-200 rounded-2xl p-5 flex items-start gap-3 text-xs text-red-950">
+          <AlertCircle size={20} className="text-red-600 shrink-0 mt-0.5" />
+          <div className="space-y-1.5">
+            <p className="font-black uppercase">
+              {serviceStatus.fromBlockedDomain
+                ? `Invalid Sender Domain (${serviceStatus.fromDomain}) — Blocked by Resend`
+                : 'Invalid EMAIL_FROM Format'}
+            </p>
+            <p className="text-red-900">
+              {serviceStatus.configError ||
+                'Resend cannot send from Gmail or other free consumer email domains. Verify a custom domain you own in Resend and update EMAIL_FROM.'}
+            </p>
+            <p className="text-red-800">
+              Customer replies are automatically sent to{' '}
+              <strong className="font-mono">{serviceStatus.replyTo}</strong> via Reply-To, and
+              customer recipient addresses are never modified.
             </p>
           </div>
         </div>
-      ) : (
+      ) : !serviceStatus.configured ? (
         <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 flex items-start gap-3 text-xs text-amber-950">
           <AlertTriangle size={20} className="text-amber-600 shrink-0 mt-0.5" />
           <div className="space-y-1">
             <p className="font-black uppercase">Email Service Not Configured Yet</p>
             <p>
-              To activate automated email delivery (free tier: 3,000 emails/month via Resend), add these environment variables in your server settings and restart:
+              {serviceStatus.configError ||
+                'To activate automated email delivery (free tier: 3,000 emails/month via Resend), add these environment variables in your server settings and restart:'}
             </p>
             <ul className="list-disc pl-5 font-mono text-[11px] space-y-0.5 pt-1">
               <li>RESEND_API_KEY (from resend.com/api-keys)</li>
-              <li>EMAIL_FROM (e.g. W-LORD MARKET &lt;orders@yourdomain.com&gt;)</li>
+              <li>EMAIL_FROM (verified custom domain, e.g. W-LORD MARKET &lt;orders@yourdomain.com&gt; — not Gmail)</li>
+              <li>EMAIL_REPLY_TO (optional — defaults to {serviceStatus.replyTo})</li>
               <li>APP_URL (your live storefront URL for tracking links)</li>
             </ul>
             <p className="pt-1 text-amber-800">
               Until configured, orders and tracking still work normally, and unsent emails are logged honestly as “not configured” so you can retry them later.
             </p>
+          </div>
+        </div>
+      ) : serviceStatus.isSandboxSender ? (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-950">
+          <AlertTriangle size={20} className="text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-black uppercase">Resend Sandbox Sender Active ({serviceStatus.fromDomain})</p>
+            <p>
+              Test sender addresses on <strong className="font-mono">resend.dev</strong> can only deliver to your Resend account owner email. Verify a custom domain you own in Resend and set{' '}
+              <strong className="font-mono">EMAIL_FROM</strong> to an address on that domain to email customers. Reply-To:{' '}
+              <strong className="font-mono">{serviceStatus.replyTo}</strong>.
+            </p>
+          </div>
+        </div>
+      ) : ['pending', 'not_started', 'not_added', 'failed', 'temporary_failure'].includes(
+          serviceStatus.domainVerification
+        ) ? (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-950">
+          <AlertTriangle size={20} className="text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-black uppercase">
+              Sender Domain Not Verified ({serviceStatus.domainVerification.replace('_', ' ')})
+            </p>
+            <p>
+              Sender domain <strong className="font-mono">{serviceStatus.fromDomain}</strong> is not verified in Resend yet. Add and verify its DNS records in the Resend dashboard before sending customer emails. Reply-To:{' '}
+              <strong className="font-mono">{serviceStatus.replyTo}</strong>.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-emerald-900">
+          <CheckCircle2 size={20} className="text-emerald-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-black uppercase">
+              Email Service Configured (Resend)
+              {serviceStatus.domainVerification === 'verified' ? ' — Domain Verified' : ''}
+            </p>
+            <p className="text-emerald-800">
+              Sender domain: <strong className="font-mono">{serviceStatus.fromDomain || 'configured'}</strong> • Reply-To:{' '}
+              <strong className="font-mono">{serviceStatus.replyTo}</strong>. Emails are marked sent only after Resend confirms delivery with a message ID.
+            </p>
+            {serviceStatus.domainVerification === 'unknown' && (
+              <p className="text-emerald-700 text-[11px]">
+                Domain verification status could not be checked automatically (this is normal for sending-only Resend API keys).
+              </p>
+            )}
+            {serviceStatus.apiKeyWarning && (
+              <p className="text-amber-800 font-semibold text-[11px]">{serviceStatus.apiKeyWarning}</p>
+            )}
           </div>
         </div>
       )}
@@ -313,7 +376,7 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
                     <td className="px-5 py-4 text-gray-600 font-bold">{log.attempts}</td>
                     <td className="px-5 py-4 text-right whitespace-nowrap">
                       {(log.status === 'failed' || log.status === 'not_configured') &&
-                      log.payloadSnapshot ? (
+                      (Boolean(log.payloadSnapshot) || (log.kind === 'order_event' && Boolean(log.orderId))) ? (
                         <button
                           type="button"
                           disabled={retryingId === log.id}

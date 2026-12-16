@@ -19,7 +19,12 @@ import {
   EmailLogRecord,
   TrackedCartRecord
 } from '../types';
-import { getAdminAuthHeader, normalizeEmail } from './orderTrackingService';
+import {
+  getAdminAuthHeader,
+  normalizeEmail,
+  parseApiJsonResponse,
+  resolveEmailLogStatus
+} from './orderTrackingService';
 
 const GUEST_CART_ID_KEY = 'wl_guest_cart_session_id';
 const USER_CART_ID_PREFIX = 'wl_active_user_cart_id_';
@@ -365,19 +370,39 @@ export const sendAbandonedCartReminder = async (
     ...(await getAdminAuthHeader())
   };
 
-  const res = await fetch('/api/email/abandoned-cart', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      ...payload,
-      idempotencyKey: `cart_${cart.id}_reminder_${nextCount}`
-    })
-  });
-  const data = await res.json().catch(() => ({ sent: false, status: 'failed', error: `HTTP ${res.status}` }));
+  let resOk = false;
+  let data: Record<string, any>;
+  try {
+    const res = await fetch('/api/email/abandoned-cart', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        ...payload,
+        idempotencyKey: `cart_${cart.id}_reminder_${nextCount}`
+      })
+    });
+    resOk = res.ok;
+    data = await parseApiJsonResponse(res);
+  } catch (err: any) {
+    resOk = false;
+    data = {
+      sent: false,
+      status: 'failed',
+      error: err?.message ? `Network error: ${err.message}` : 'Network error while reaching email API.'
+    };
+  }
+
   const now = new Date().toISOString();
-  const status = ['sent', 'failed', 'not_configured', 'skipped_duplicate'].includes(data.status)
-    ? data.status
-    : 'failed';
+  const status = resolveEmailLogStatus(resOk, data);
+  const isSent = status === 'sent';
+  const errorMessage = isSent
+    ? null
+    : String(
+        data.error ||
+          (status === 'failed'
+            ? 'Email delivery failed without a confirmation ID from the provider.'
+            : '')
+      ).slice(0, 500) || null;
 
   const logId = `cart_${cart.id}__r${nextCount}`;
   const logDoc: EmailLogRecord = {
@@ -389,8 +414,8 @@ export const sendAbandonedCartReminder = async (
     subject: String(data.subject || 'You left items in your cart | W-LORD MARKET').slice(0, 250),
     status,
     provider: 'resend',
-    providerMessageId: data.providerMessageId || null,
-    error: data.error ? String(data.error).slice(0, 500) : null,
+    providerMessageId: isSent && typeof data.providerMessageId === 'string' ? data.providerMessageId.trim() : null,
+    error: errorMessage,
     attempts: 1,
     triggeredBy: adminEmail || 'admin',
     createdAt: now,
@@ -399,7 +424,7 @@ export const sendAbandonedCartReminder = async (
   };
   await setDoc(doc(db, 'emailLogs', logId), logDoc).catch(() => {});
 
-  if (data.sent) {
+  if (isSent) {
     await updateDoc(doc(db, 'abandonedCarts', cart.id), {
       reminderCount: nextCount,
       lastReminderAt: now,
@@ -407,7 +432,7 @@ export const sendAbandonedCartReminder = async (
     });
   }
 
-  return { sent: Boolean(data.sent), status, error: data.error || undefined };
+  return { sent: isSent, status, error: errorMessage || undefined };
 };
 
 export const updateTrackedCartStatus = async (
