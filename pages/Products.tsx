@@ -4,6 +4,7 @@ import { useStore } from '../context/StoreContext';
 import { CATEGORIES, SHIPPING_COUNTRIES } from '../constants';
 import { useTranslation } from '../src/translations';
 import SEO from '../components/SEO';
+import { CardActionStack } from '../components/ProductActionButtons';
 import { getProductTotalStock, isInventoryTracked } from '../services/inventoryService';
 import { buildResponsiveSrcSet, handleImageError, optimizeImageUrl } from '../utils/imageOptimization';
 import { 
@@ -398,6 +399,7 @@ const Products: React.FC = () => {
                           ))}
                         </div>
                       )}
+                      <CardActionStack product={p} className="top-3 right-3" />
                     </Link>
 
                     <div className="flex flex-col flex-grow px-1 md:px-2">

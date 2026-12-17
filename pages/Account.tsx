@@ -10,6 +10,7 @@ import {
   Clock,
   Copy,
   Gift,
+  Heart,
   Loader2,
   LogIn,
   LogOut,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../services/firebase';
 import { useStore } from '../context/StoreContext';
+import { useShopper } from '../context/ShopperContext';
 import SEO from '../components/SEO';
 import {
   CustomerProfile,
@@ -40,7 +42,7 @@ import {
 } from '../services/referralService';
 import { derivePaymentStatus, normalizeTimelineStatus } from '../services/orderTrackingService';
 
-type AccountTab = 'referrals' | 'orders' | 'cart';
+type AccountTab = 'referrals' | 'orders' | 'cart' | 'wishlist';
 
 const formatDateTime = (iso?: string | null): string => {
   if (!iso) return '—';
@@ -58,6 +60,7 @@ const REFERRAL_STATUS_STYLE: Record<ReferralRecord['status'], string> = {
 
 const Account: React.FC = () => {
   const { currentUser, cart, sales, formatPrice } = useStore();
+  const { wishlistIds } = useShopper();
 
   const [activeTab, setActiveTab] = useState<AccountTab>('referrals');
   const [authLoading, setAuthLoading] = useState(false);
@@ -353,6 +356,18 @@ const Account: React.FC = () => {
           >
             <ShoppingCart size={15} />
             <span>Saved Cart ({cartItemCount})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('wishlist')}
+            className={`inline-flex items-center gap-2 px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${
+              activeTab === 'wishlist'
+                ? 'bg-blue-600 text-white shadow-md'
+                : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-100'
+            }`}
+          >
+            <Heart size={15} />
+            <span>Wishlist ({wishlistIds.length})</span>
           </button>
         </div>
 
@@ -678,6 +693,31 @@ const Account: React.FC = () => {
             >
               <ShoppingCart size={15} />
               <span>{cartItemCount > 0 ? 'Go to Cart' : 'Browse Products'}</span>
+            </Link>
+          </div>
+        )}
+
+        {/* Synced Wishlist Tab */}
+        {activeTab === 'wishlist' && (
+          <div className="bg-white rounded-3xl border border-gray-200 shadow-sm p-6 md:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+            <div>
+              <h2 className="text-lg font-black uppercase tracking-tight text-gray-900">
+                Your Synced Wishlist
+              </h2>
+              <p className="text-sm text-gray-600 mt-1">
+                {wishlistIds.length === 0
+                  ? 'You have not saved any favorite products yet.'
+                  : `${wishlistIds.length} ${
+                      wishlistIds.length === 1 ? 'product' : 'products'
+                    } saved and synced to your account across devices.`}
+              </p>
+            </div>
+            <Link
+              to={wishlistIds.length > 0 ? '/wishlist' : '/products'}
+              className="inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-black text-white text-xs font-black uppercase tracking-widest px-6 py-3.5 rounded-xl transition-colors"
+            >
+              <Heart size={15} />
+              <span>{wishlistIds.length > 0 ? 'Open Wishlist' : 'Browse Products'}</span>
             </Link>
           </div>
         )}

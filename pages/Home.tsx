@@ -4,6 +4,7 @@ import SEO from '../components/SEO';
 import { CATEGORIES } from '../constants';
 import { useStore } from '../context/StoreContext';
 import BrandLogo from '../components/BrandLogo';
+import { CardActionStack } from '../components/ProductActionButtons';
 import { getProductTotalStock, isInventoryTracked } from '../services/inventoryService';
 import {
   buildResponsiveSrcSet,
@@ -516,15 +517,8 @@ const Home: React.FC = () => {
                       ))}
                     </div>
 
-                    {/* Wishlist Button */}
-                    <button
-                      type="button"
-                      aria-label={`Save ${p.name} to wishlist`}
-                      onClick={(e) => e.preventDefault()}
-                      className="absolute top-2 right-2 w-8 h-8 bg-white/90 backdrop-blur-md rounded-full flex items-center justify-center text-gray-400 hover:text-red-500 hover:scale-110 transition-all shadow-sm"
-                    >
-                      <Heart size={14} />
-                    </button>
+                    {/* Wishlist & Compare Buttons */}
+                    <CardActionStack product={p} />
 
                     {/* Quick Actions */}
                     <div className="absolute bottom-2 left-2 right-2 flex gap-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all">

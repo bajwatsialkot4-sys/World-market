@@ -1284,6 +1284,7 @@ async function startServer() {
   const couponLimiter = createRateLimiter('coupon', 30, 60 * 1000);
   const orderReceivedLimiter = createRateLimiter('order_received', 10, 60 * 1000);
   const adminEmailLimiter = createRateLimiter('admin_email', 60, 60 * 1000);
+  const reviewVerifyLimiter = createRateLimiter('review_verify', 15, 60 * 1000);
 
   // Health check
   app.get('/api/health', (_req, res) => {
@@ -1349,6 +1350,120 @@ async function startServer() {
       res.status(500).json({
         found: false,
         error: 'Unable to look up tracking information right now. Please try again shortly.'
+      });
+    }
+  });
+
+  // 1b. Review Purchase Verification (returns boolean match only; leaks no customer PII)
+  app.post('/api/reviews/verify-purchase', reviewVerifyLimiter, async (req, res) => {
+    try {
+      const rawProductId = typeof req.body?.productId === 'string' ? req.body.productId.trim() : '';
+      const rawOrderId = typeof req.body?.orderId === 'string' ? req.body.orderId.trim() : '';
+      const rawEmail = typeof req.body?.email === 'string' ? req.body.email : '';
+      const orderKey = normalizeOrderKey(rawOrderId);
+      const email = normalizeEmail(rawEmail);
+
+      if (
+        !/^[a-zA-Z0-9_-]{1,128}$/.test(rawProductId) ||
+        !orderKey ||
+        orderKey.length < 4 ||
+        orderKey.length > 100 ||
+        !EMAIL_REGEX.test(email)
+      ) {
+        res.status(400).json({
+          matched: false,
+          paymentConfirmed: false,
+          message: 'Please provide a valid product, Order ID / confirmation number, and email address.'
+        });
+        return;
+      }
+
+      let orderData: Record<string, any> | null = null;
+
+      // Primary lookup via hash-keyed orderTracking snapshot
+      const lookupHash = sha256Hex(`${orderKey}|${email}`);
+      const snap = await getDoc(doc(db, 'orderTracking', lookupHash));
+      if (snap.exists()) {
+        orderData = snap.data() as Record<string, any>;
+      }
+
+      // Fallback lookup for legacy orders in sales/{rawOrderId} requiring exact email match
+      if (!orderData && /^[a-zA-Z0-9_-]{1,128}$/.test(rawOrderId)) {
+        try {
+          const saleSnap = await getDoc(doc(db, 'sales', rawOrderId));
+          if (saleSnap.exists()) {
+            const sale = saleSnap.data() as Record<string, any>;
+            if (normalizeEmail(String(sale.customerEmail || '')) === email) {
+              orderData = {
+                orderId: saleSnap.id,
+                orderConfirmationNumber:
+                  sale.orderConfirmationNumber || `WL-${saleSnap.id.slice(-6).toUpperCase()}`,
+                status: sale.status || 'Order Received',
+                paymentStatus: sale.paymentStatus || 'Pending',
+                products: Array.isArray(sale.products) ? sale.products : []
+              };
+            }
+          }
+        } catch {
+          // Ignore if direct sales read is restricted
+        }
+      }
+
+      if (!orderData) {
+        res.json({
+          matched: false,
+          paymentConfirmed: false,
+          message:
+            'No matching order was found for that Order ID and email. You can still submit your review without a Verified Purchase badge.'
+        });
+        return;
+      }
+
+      const items = Array.isArray(orderData.products) ? orderData.products : [];
+      const containsProduct = items.some(
+        (item: any) => item && String(item.productId || '').trim() === rawProductId
+      );
+
+      if (!containsProduct) {
+        res.json({
+          matched: false,
+          paymentConfirmed: false,
+          message:
+            'That order does not contain this product. You can still submit your review as an unverified review.'
+        });
+        return;
+      }
+
+      const confirmedStatuses = new Set([
+        'Payment Confirmed',
+        'Processing',
+        'Production',
+        'Ready to Ship',
+        'Shipped',
+        'Out for Delivery',
+        'Delivered',
+        'Completed',
+        'Confirmed'
+      ]);
+      const paymentConfirmed =
+        orderData.paymentStatus === 'Confirmed' ||
+        confirmedStatuses.has(String(orderData.status || ''));
+
+      res.json({
+        matched: true,
+        paymentConfirmed,
+        orderId: String(orderData.orderId || rawOrderId).slice(0, 128),
+        orderConfirmationNumber: String(orderData.orderConfirmationNumber || '').slice(0, 64),
+        message: paymentConfirmed
+          ? 'Order matched (payment confirmed). The Verified Purchase badge will be granted upon admin approval.'
+          : 'Order matched (payment currently pending). The Verified Purchase badge can be granted once payment is confirmed and an admin approves.'
+      });
+    } catch (err: any) {
+      console.error('Review purchase verification error:', err?.message || err);
+      res.status(500).json({
+        matched: false,
+        paymentConfirmed: false,
+        message: 'Unable to verify order right now. You can still submit your review.'
       });
     }
   });

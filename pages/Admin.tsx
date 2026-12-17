@@ -49,6 +49,7 @@ const AdminCouponsPanel = lazy(() => import('../components/AdminCouponsPanel'));
 const AdminReferralsPanel = lazy(() => import('../components/AdminReferralsPanel'));
 const AdminInventoryPanel = lazy(() => import('../components/AdminInventoryPanel'));
 const AdminAnalyticsPanel = lazy(() => import('../components/AdminAnalyticsPanel'));
+const AdminReviewsPanel = lazy(() => import('../components/AdminReviewsPanel'));
 
 const AdminPanelFallback = () => (
   <div className="bg-white rounded-[2rem] border border-gray-100 p-16 text-center shadow-xl">
@@ -74,7 +75,7 @@ const Admin: React.FC = () => {
     sellerEarnings, sellerPayouts, addSellerEarning, addSellerPayout, reverseSellerPayout, resetSellerBalance, getSellerFinancials,
     formatPrice, markNotificationAsRead, enableRealtimeCollections
   } = useStore();
-  const [activeTab, setActiveTab] = useState<'overview' | 'analytics' | 'stockManager' | 'inventory' | 'sales' | 'customers' | 'settings' | 'withdrawals' | 'sampleRequests' | 'wholesaleQuotes' | 'abandonedCarts' | 'coupons' | 'referrals' | 'emailLogs'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'analytics' | 'stockManager' | 'inventory' | 'sales' | 'customers' | 'settings' | 'withdrawals' | 'sampleRequests' | 'wholesaleQuotes' | 'abandonedCarts' | 'coupons' | 'referrals' | 'emailLogs' | 'reviews'>('overview');
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -961,6 +962,7 @@ const Admin: React.FC = () => {
             { id: 'coupons', label: 'Coupons', icon: '🏷️', badge: 0 },
             { id: 'referrals', label: 'Referrals', icon: '🎁', badge: referrals.filter(r => r.status === 'pending').length },
             { id: 'emailLogs', label: 'Email Logs', icon: '✉️', badge: emailLogs.filter(l => l.status === 'failed').length },
+            { id: 'reviews', label: 'Reviews', icon: '⭐', badge: 0 },
             { id: 'sampleRequests', label: 'Sample Requests', icon: '🧵', badge: sampleRequests.filter(r => r.status === 'New').length },
             { id: 'wholesaleQuotes', label: 'Wholesale Quotes', icon: '🏢', badge: wholesaleQuotes.filter(q => q.status === 'New').length },
             { id: 'customers', label: 'Sellers/Users', icon: '👥', badge: 0 },
@@ -1100,6 +1102,21 @@ const Admin: React.FC = () => {
                 <span className="text-2xl">✉️</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('reviews')}
+              className="w-full bg-white p-6 rounded-[1.75rem] shadow-lg border border-gray-100 hover:border-yellow-500 transition-all text-left flex items-center justify-between gap-4"
+            >
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center text-2xl">⭐</div>
+                <div>
+                  <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Customer Reviews Moderation</p>
+                  <p className="text-base font-black text-gray-900 mt-0.5">Approve, reject, delete &amp; verify customer reviews</p>
+                </div>
+              </div>
+              <ArrowRight size={20} className="text-gray-400 shrink-0" />
+            </button>
           </div>
         )}
 
@@ -1204,6 +1221,17 @@ const Admin: React.FC = () => {
               logs={emailLogs}
               loading={emailLogsLoading}
               error={emailLogsError}
+              adminEmail={user?.email || ''}
+              onToast={showToast}
+            />
+          </Suspense>
+        )}
+
+        {activeTab === 'reviews' && (
+          <Suspense fallback={<AdminPanelFallback />}>
+            <AdminReviewsPanel
+              sales={sales}
+              products={products}
               adminEmail={user?.email || ''}
               onToast={showToast}
             />

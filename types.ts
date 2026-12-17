@@ -644,3 +644,82 @@ export interface ReferralSettings {
   updatedAt?: string;
   updatedBy?: string;
 }
+
+export type SizeGuideCategoryKey =
+  | 'tshirt'
+  | 'hoodie'
+  | 'jacket'
+  | 'tracksuit'
+  | 'jersey'
+  | 'shorts';
+
+export type ReviewStatus = 'pending' | 'approved' | 'rejected';
+
+export type SizeFit = '' | 'Runs Small' | 'True to Size' | 'Runs Large';
+
+export type ReviewPhotoMime = 'image/png' | 'image/jpeg' | 'image/webp';
+
+export interface ProductReviewPhotoMeta {
+  id: string;
+  name: string;
+  mimeType: ReviewPhotoMime;
+  size: number;
+  storageType: 'firestore';
+}
+
+export interface ProductReviewPhotoDoc {
+  id: string;
+  name: string;
+  mimeType: ReviewPhotoMime;
+  size: number;
+  dataUrl: string;
+  createdAt?: string | null;
+}
+
+export interface ProductReview {
+  id: string;
+  productId: string;
+  productName: string;
+  authorUid: string;
+  authorName: string;
+  authorCountry: string;
+  rating: number;
+  qualityRating: number;
+  fabricRating: number;
+  deliveryRating: number;
+  sizeFit: SizeFit;
+  sizePurchased: string;
+  colorPurchased: string;
+  title: string;
+  comment: string;
+  qualityNote: string;
+  fabricNote: string;
+  sizeNote: string;
+  deliveryNote: string;
+  photos: ProductReviewPhotoMeta[];
+  status: ReviewStatus;
+  verifiedPurchase: boolean;
+  hasPurchaseClaim: boolean;
+  moderationNote: string;
+  moderatedBy: string;
+  moderatedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProductReviewPrivateMeta {
+  reviewId: string;
+  reviewerEmail: string;
+  orderReference: string;
+  matchedOrderId: string;
+  matchedOrderConfirmation: string;
+  matchedPaymentConfirmed: boolean;
+  createdAt?: string | null;
+}
+
+export interface UserWishlistDoc {
+  uid: string;
+  productIds: string[];
+  updatedAt: string | null;
+}
+

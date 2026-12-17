@@ -4,10 +4,15 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import BrandLogo from './BrandLogo';
 import SEO from './SEO';
 import { useStore } from '../context/StoreContext';
+import { useShopper } from '../context/ShopperContext';
 import { detectShowName } from '../services/routingUtils';
 import { CATEGORIES, CURRENCIES, LANGUAGES } from '../constants';
 import { getVariantAvailability } from '../services/inventoryService';
 import { handleImageError, optimizeImageUrl } from '../utils/imageOptimization';
+import { resolveSizeGuideCategory } from '../data/sizeGuides';
+import CompareBar from './CompareBar';
+import SizeGuideModal from './SizeGuideModal';
+import { WishlistButton, CompareButton } from './ProductActionButtons';
 import { 
   Search, 
   ShoppingCart, 
@@ -27,7 +32,9 @@ import {
   MapPin,
   Package,
   Heart,
-  HelpCircle
+  HelpCircle,
+  Scale,
+  Ruler
 } from 'lucide-react';
 
 const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -38,6 +45,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     quickViewProduct, setQuickViewProduct, addToCart, activeSeller, searchProducts, currentUser
   } = useStore();
   
+  const { wishlistIds, compareIds } = useShopper();
   const [searchQuery, setSearchQuery] = useState('');
   const [searchCategory, setSearchCategory] = useState('All');
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -47,6 +55,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [quantity, setQuantity] = useState(1);
   const [selectedSize, setSelectedSize] = useState<string>('');
   const [selectedColor, setSelectedColor] = useState<string>('');
+  const [isQuickViewSizeGuideOpen, setIsQuickViewSizeGuideOpen] = useState(false);
   
   const desktopSearchRef = useRef<HTMLDivElement>(null);
   const mobileSearchRef = useRef<HTMLDivElement>(null);
@@ -74,6 +83,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   }, [location]);
 
   useEffect(() => {
+    setIsQuickViewSizeGuideOpen(false);
     if (quickViewProduct) {
       setSelectedSize(quickViewProduct.sizes?.[0] || '');
       setSelectedColor(quickViewProduct.colors?.[0] || '');
@@ -466,7 +476,19 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             </Link>
 
             {/* Mobile Profile & Cart (Always Visible on mobile right) */}
-            <div className="flex md:hidden items-center ml-auto gap-1 sm:gap-2 flex-shrink-0 z-[60] relative">
+            <div className="flex md:hidden items-center ml-auto gap-0.5 sm:gap-1.5 flex-shrink-0 z-[60] relative">
+               <Link
+                  to={getLink('/wishlist')}
+                  aria-label="Wishlist"
+                  className="relative p-2 flex items-center justify-center text-white/90 hover:text-white flex-shrink-0"
+               >
+                  <Heart size={22} className="pointer-events-none" />
+                  {wishlistIds.length > 0 && (
+                    <span className="absolute top-0.5 right-0.5 bg-red-500 text-white text-[9px] font-black min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full border border-[#232f3e] pointer-events-none">
+                      {wishlistIds.length}
+                    </span>
+                  )}
+               </Link>
                <Link to="/seller-login" aria-label="Seller Sign In" className="p-2 flex items-center text-white/90 hover:text-white flex-shrink-0">
                   <span className="text-[10px] font-black mr-1 hidden xs:inline">Sign In</span>
                   <User size={24} className="pointer-events-none" />
@@ -522,6 +544,45 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               </form>
               {renderSuggestions()}
             </div>
+
+            {/* Desktop Wishlist & Compare */}
+            <Link
+              to={getLink('/compare')}
+              aria-label={`Compare products (${compareIds.length})`}
+              className="hidden lg:flex relative items-center gap-1.5 md:hover:outline outline-white outline-1 h-full px-2.5 transition-all cursor-pointer select-none shrink-0"
+            >
+              <div className="relative pointer-events-none">
+                <Scale size={22} className="text-white" />
+                {compareIds.length > 0 && (
+                  <span className="absolute -top-2 -right-2 bg-blue-500 text-white text-[10px] font-black min-w-[18px] h-[18px] px-1 flex items-center justify-center rounded-full shadow-sm">
+                    {compareIds.length}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-col justify-center leading-none mt-0.5 pointer-events-none">
+                <span className="text-[9px] font-black text-white/70 uppercase">Compare</span>
+                <span className="text-xs font-black whitespace-nowrap">{compareIds.length}/3</span>
+              </div>
+            </Link>
+
+            <Link
+              to={getLink('/wishlist')}
+              aria-label={`Wishlist (${wishlistIds.length})`}
+              className="hidden md:flex relative items-center gap-1.5 md:hover:outline outline-white outline-1 h-full px-2.5 transition-all cursor-pointer select-none shrink-0"
+            >
+              <div className="relative pointer-events-none">
+                <Heart size={22} className="text-white" />
+                {wishlistIds.length > 0 && (
+                  <span className="absolute -top-2 -right-2 bg-red-500 text-white text-[10px] font-black min-w-[18px] h-[18px] px-1 flex items-center justify-center rounded-full shadow-sm">
+                    {wishlistIds.length}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-col justify-center leading-none mt-0.5 pointer-events-none">
+                <span className="text-[9px] font-black text-white/70 uppercase">Saved</span>
+                <span className="text-xs font-black whitespace-nowrap">Wishlist</span>
+              </div>
+            </Link>
 
             {/* Desktop Cart */}
             <Link id="desktop-cart-btn" to="/cart" onClick={handleCartClick} className="hidden md:flex relative items-center gap-2 group md:hover:outline outline-white outline-1 h-full px-4 transition-all cursor-pointer select-none">
@@ -710,6 +771,28 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                     </button>
                     <button
                       type="button"
+                      onClick={(e) => handleMobileNav(getLink('/wishlist'), e)}
+                      className="px-6 py-4 flex items-center justify-between text-sm font-bold text-gray-700 hover:bg-gray-50 active:bg-gray-100 text-left w-full cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Heart size={16} className="text-red-500" />
+                        My Wishlist {wishlistIds.length > 0 ? `(${wishlistIds.length})` : ''}
+                      </span>
+                      <ArrowRight size={16} className="text-gray-300" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleMobileNav(getLink('/compare'), e)}
+                      className="px-6 py-4 flex items-center justify-between text-sm font-bold text-gray-700 hover:bg-gray-50 active:bg-gray-100 text-left w-full cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Scale size={16} className="text-blue-600" />
+                        Compare Products {compareIds.length > 0 ? `(${compareIds.length}/3)` : ''}
+                      </span>
+                      <ArrowRight size={16} className="text-gray-300" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={(e) => handleMobileNav(getLink('/account'), e)}
                       className="px-6 py-4 flex items-center justify-between text-sm font-bold text-blue-700 hover:bg-blue-50 active:bg-blue-100 text-left w-full cursor-pointer"
                     >
@@ -815,9 +898,23 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               </p>
 
               <div className="space-y-6 mb-8">
-                {quickViewProduct.sizes && quickViewProduct.sizes.length > 0 && (
+                {quickViewProduct.sizes && quickViewProduct.sizes.length > 0 && (() => {
+                  const qvSizeGuideCat = resolveSizeGuideCategory(quickViewProduct);
+                  return (
                   <div>
-                    <h4 className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-3">Select Size</h4>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <h4 className="text-[10px] font-black uppercase tracking-widest text-gray-400">Select Size</h4>
+                      {qvSizeGuideCat && (
+                        <button
+                          type="button"
+                          onClick={() => setIsQuickViewSizeGuideOpen(true)}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#007185] hover:text-[#c45500] hover:underline cursor-pointer"
+                        >
+                          <Ruler size={12} />
+                          Size Guide
+                        </button>
+                      )}
+                    </div>
                     <div className="flex flex-wrap gap-2">
                       {quickViewProduct.sizes.map(size => (
                         <button
@@ -834,7 +931,8 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                       ))}
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 {quickViewProduct.colors && quickViewProduct.colors.length > 0 && (
                   <div>
@@ -903,6 +1001,11 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                   </button>
                 </div>
 
+                <div className="grid grid-cols-2 gap-2.5">
+                  <WishlistButton product={quickViewProduct} showLabel size="md" className="w-full py-2.5" />
+                  <CompareButton product={quickViewProduct} showLabel size="md" className="w-full py-2.5" />
+                </div>
+
                 <Link
                   to={getLink(`/products/${quickViewProduct.id}`)}
                   onClick={() => setQuickViewProduct(null)}
@@ -913,6 +1016,20 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               </div>
             </div>
           </div>
+          {(() => {
+            const qvSgCat = resolveSizeGuideCategory(quickViewProduct);
+            return qvSgCat ? (
+              <SizeGuideModal
+                isOpen={isQuickViewSizeGuideOpen}
+                onClose={() => setIsQuickViewSizeGuideOpen(false)}
+                initialCategory={qvSgCat}
+                availableSizes={quickViewProduct.sizes}
+                selectedSize={selectedSize}
+                productName={quickViewProduct.name}
+                onSelectSize={setSelectedSize}
+              />
+            ) : null;
+          })()}
         </div>
         );
       })()}
@@ -953,6 +1070,8 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 <li><Link to="/products" className="text-gray-400 hover:text-white text-sm font-bold transition-colors">Shop All</Link></li>
                 <li><Link to="/blog" className="text-gray-400 hover:text-white text-sm font-bold transition-colors">Our Blog</Link></li>
                 <li><Link to="/faq" className="text-gray-400 hover:text-white text-sm font-bold transition-colors">FAQ</Link></li>
+                <li><Link to={getLink('/wishlist')} className="text-gray-400 hover:text-white text-sm font-bold transition-colors">My Wishlist</Link></li>
+                <li><Link to={getLink('/compare')} className="text-gray-400 hover:text-white text-sm font-bold transition-colors">Compare Products</Link></li>
                 <li><Link to={getLink('/request-sample')} className="text-gray-400 hover:text-[#febd69] text-sm font-bold transition-colors">Request a Sample</Link></li>
                 <li><Link to={getLink('/wholesale-quote')} className="text-gray-400 hover:text-[#febd69] text-sm font-bold transition-colors">Wholesale Quote</Link></li>
               </ul>
@@ -1013,6 +1132,8 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           </div>
         </div>
       </footer>
+
+      <CompareBar />
     </div>
   );
 };

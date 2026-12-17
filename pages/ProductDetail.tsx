@@ -8,14 +8,17 @@ import { getWhatsAppLink } from '../services/routingUtils';
 import { db } from '../services/firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { Product } from '../types';
-import { ROYAL_BLUE_PUFFER_SAMPLE_REVIEWS } from '../services/sampleReviews';
 import { getVariantAvailability } from '../services/inventoryService';
+import { resolveSizeGuideCategory } from '../data/sizeGuides';
+import SizeGuideModal from '../components/SizeGuideModal';
+import ProductReviewsSection, { ReviewSummaryStats } from '../components/ProductReviewsSection';
+import { WishlistButton, CompareButton, CardActionStack } from '../components/ProductActionButtons';
 import {
   buildResponsiveSrcSet,
   handleImageError,
   optimizeImageUrl
 } from '../utils/imageOptimization';
-import { Star, Truck, ShieldCheck, RotateCcw, MessageCircle, ShoppingCart, ChevronRight, Share2, Heart, CheckCircle2, Eye, Clock, Zap, Briefcase, Layers } from 'lucide-react';
+import { Star, Truck, ShieldCheck, RotateCcw, MessageCircle, ShoppingCart, ChevronRight, Share2, Heart, CheckCircle2, Eye, Clock, Zap, Briefcase, Layers, Ruler } from 'lucide-react';
 
 const ProductDetail: React.FC = () => {
   const { productId, showName: pathShowName } = useParams();
@@ -38,57 +41,63 @@ const ProductDetail: React.FC = () => {
     );
   }, [product?.id, product?.name]);
 
-  const reviewStats = useMemo(() => {
-    const realReviews = Array.isArray(product?.reviews) ? product.reviews : [];
-    const sampleReviews = isRoyalBluePuffer ? ROYAL_BLUE_PUFFER_SAMPLE_REVIEWS : [];
-    const combinedReviews = [...realReviews, ...sampleReviews];
+  const [liveReviewStats, setLiveReviewStats] = useState<ReviewSummaryStats | null>(null);
+  const [isSizeGuideOpen, setIsSizeGuideOpen] = useState(false);
 
-    if (isRoyalBluePuffer && combinedReviews.length > 0) {
-      const avg = combinedReviews.reduce((sum, r) => sum + Number(r.rating || 0), 0) / combinedReviews.length;
-      const roundedRating = avg.toFixed(1);
-      const filledStars = Math.round(Number(roundedRating));
-      const breakdown: Record<number, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
-      combinedReviews.forEach(r => {
-        const s = Math.min(5, Math.max(1, Math.round(Number(r.rating || 5))));
-        breakdown[s] = (breakdown[s] || 0) + 1;
-      });
-      const percentages: Record<number, number> = {
-        5: Math.round((breakdown[5] / combinedReviews.length) * 100),
-        4: Math.round((breakdown[4] / combinedReviews.length) * 100),
-        3: Math.round((breakdown[3] / combinedReviews.length) * 100),
-        2: Math.round((breakdown[2] / combinedReviews.length) * 100),
-        1: Math.round((breakdown[1] / combinedReviews.length) * 100),
-      };
-      const label =
-        realReviews.length > 0
-          ? `${realReviews.length} ratings · ${sampleReviews.length} Sample Reviews`
-          : `${sampleReviews.length} Sample Reviews`;
+  const sizeGuideCategory = useMemo(
+    () => resolveSizeGuideCategory(product),
+    [product]
+  );
+
+  // Compute ratings strictly from genuine approved reviews (never auto-generated sample reviews)
+  const reviewStats = useMemo(() => {
+    if (liveReviewStats && liveReviewStats.loaded) {
+      if (liveReviewStats.count > 0) {
+        return {
+          hasReviews: true,
+          ratingValue: liveReviewStats.average.toFixed(1),
+          filledStars: Math.round(liveReviewStats.average),
+          count: liveReviewStats.count,
+          countLabel: `${liveReviewStats.count} customer ${liveReviewStats.count === 1 ? 'review' : 'reviews'}`
+        };
+      }
       return {
-        ratingValue: roundedRating,
-        filledStars,
-        countLabel: label,
-        percentages,
+        hasReviews: false,
+        ratingValue: '0.0',
+        filledStars: 0,
+        count: 0,
+        countLabel: 'No reviews yet — Be the first to review'
       };
     }
 
-    const baseRating = Number(product?.rating || 5);
-    const fallbackCount = realReviews.length > 0
-      ? realReviews.length
-      : Number(((product?.sales || 0) * 1.5).toFixed(0));
+    const legacyReviews = Array.isArray(product?.reviews) ? product.reviews : [];
+    if (legacyReviews.length > 0) {
+      const avg =
+        legacyReviews.reduce((sum, r) => sum + Math.min(5, Math.max(1, Number(r.rating || 5))), 0) /
+        legacyReviews.length;
+      return {
+        hasReviews: true,
+        ratingValue: avg.toFixed(1),
+        filledStars: Math.round(avg),
+        count: legacyReviews.length,
+        countLabel: `${legacyReviews.length} customer ${legacyReviews.length === 1 ? 'review' : 'reviews'}`
+      };
+    }
+
     return {
-      ratingValue: baseRating,
-      filledStars: Math.floor(baseRating),
-      countLabel: `${fallbackCount} ratings`,
-      percentages: { 5: 85, 4: 10, 3: 5, 2: 5, 1: 5 } as Record<number, number>,
+      hasReviews: false,
+      ratingValue: '0.0',
+      filledStars: 0,
+      count: 0,
+      countLabel: 'Customer reviews'
     };
-  }, [product, isRoyalBluePuffer]);
+  }, [liveReviewStats, product?.reviews]);
   
   const [selectedImage, setSelectedImage] = useState(product?.image || '');
   const [selectedSize, setSelectedSize] = useState(product?.sizes?.[0] || '');
   const [selectedColor, setSelectedColor] = useState(product?.colors?.[0] || '');
   const [quantity, setQuantity] = useState(1);
   const [isZoomed, setIsZoomed] = useState(false);
-  const [visibleSampleCount, setVisibleSampleCount] = useState(20);
   const [stockNotice, setStockNotice] = useState<string | null>(null);
   const [isOrdering, setIsOrdering] = useState(false);
   const [customerInfo, setCustomerInfo] = useState({
@@ -171,16 +180,12 @@ const ProductDetail: React.FC = () => {
       }
     };
 
-    // Only emit aggregateRating from real persisted customer reviews (never illustrative sample reviews)
-    const realReviews = Array.isArray(product.reviews) ? product.reviews : [];
-    if (realReviews.length > 0) {
-      const avg =
-        realReviews.reduce((sum, r) => sum + Math.min(5, Math.max(1, Number(r.rating || 5))), 0) /
-        realReviews.length;
+    // Only emit aggregateRating from real approved customer reviews (never sample/estimated data)
+    if (reviewStats.hasReviews && reviewStats.count > 0) {
       productSchema.aggregateRating = {
         '@type': 'AggregateRating',
-        ratingValue: avg.toFixed(1),
-        reviewCount: realReviews.length,
+        ratingValue: reviewStats.ratingValue,
+        reviewCount: reviewStats.count,
         bestRating: '5',
         worstRating: '1'
       };
@@ -220,7 +225,7 @@ const ProductDetail: React.FC = () => {
     };
 
     return [productSchema, breadcrumbSchema];
-  }, [product, availability, galleryImages, activeSeller]);
+  }, [product, availability, galleryImages, activeSeller, reviewStats]);
 
   // Directly fetch product document if deep-linked and not in local products state yet
   useEffect(() => {
@@ -259,7 +264,7 @@ const ProductDetail: React.FC = () => {
     };
   }, [productId, products]);
 
-  // Sync image, size, color, and sample pagination when switching products
+  // Sync image, size, color, and modals when switching products
   useEffect(() => {
     if (product) {
       setSelectedImage(product.image || '');
@@ -267,7 +272,8 @@ const ProductDetail: React.FC = () => {
       setSelectedColor(product.colors?.[0] || '');
       setQuantity(1);
       setStockNotice(null);
-      setVisibleSampleCount(20);
+      setIsSizeGuideOpen(false);
+      setLiveReviewStats(null);
     }
   }, [product?.id]);
 
@@ -493,10 +499,17 @@ Secure international payment confirmation.`;
               <h1 className="text-2xl font-medium text-gray-900 leading-tight mb-2 tracking-tight">{product.name}</h1>
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <div className="flex items-center">
-                  <span className="text-sm font-bold mr-1 text-gray-900">{reviewStats.ratingValue}</span>
+                  {reviewStats.hasReviews && (
+                    <span className="text-sm font-bold mr-1 text-gray-900">{reviewStats.ratingValue}</span>
+                  )}
                   <div className="flex text-[#ffa41c]">
                     {[...Array(5)].map((_, i) => (
-                      <Star key={i} size={16} fill={i < reviewStats.filledStars ? 'currentColor' : 'none'} />
+                      <Star
+                        key={i}
+                        size={16}
+                        fill={reviewStats.hasReviews && i < reviewStats.filledStars ? 'currentColor' : 'none'}
+                        className={reviewStats.hasReviews && i < reviewStats.filledStars ? 'text-[#ffa41c]' : 'text-gray-300'}
+                      />
                     ))}
                   </div>
                 </div>
@@ -565,7 +578,19 @@ Secure international payment confirmation.`;
               <div className="space-y-6 pt-4 border-t border-gray-100">
                 {product.sizes && product.sizes.length > 0 && (
                   <div>
-                    <h4 className="text-[13px] font-bold text-gray-900 mb-3">Size: <span className="font-medium text-gray-600">{selectedSize}</span></h4>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <h4 className="text-[13px] font-bold text-gray-900">Size: <span className="font-medium text-gray-600">{selectedSize}</span></h4>
+                      {sizeGuideCategory && (
+                        <button
+                          type="button"
+                          onClick={() => setIsSizeGuideOpen(true)}
+                          className="inline-flex items-center gap-1 text-xs font-bold text-[#007185] hover:text-[#c45500] hover:underline cursor-pointer"
+                        >
+                          <Ruler size={13} />
+                          Size Guide
+                        </button>
+                      )}
+                    </div>
                     <div className="flex flex-wrap gap-2">
                        {product.sizes.map(size => (
                          <button 
@@ -671,6 +696,11 @@ Secure international payment confirmation.`;
                    <MessageCircle size={16} /> Order Now
                  </button>
 
+                 <div className="grid grid-cols-2 gap-2 pt-1">
+                   <WishlistButton product={product} showLabel size="sm" className="w-full py-2" />
+                   <CompareButton product={product} showLabel size="sm" className="w-full py-2" />
+                 </div>
+
                  {stockNotice && (
                    <p className={`text-xs font-semibold text-center ${isSoldOut ? 'text-red-600' : 'text-emerald-700'}`}>
                      {stockNotice}
@@ -716,145 +746,8 @@ Secure international payment confirmation.`;
 
         </div>
 
-        {/* Reviews Section */}
-        <div id="reviews-section" className="mt-24 pt-24 border-t border-gray-100">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-16">
-            <div className="lg:col-span-4">
-              <h2 className="text-3xl font-black uppercase italic tracking-tighter mb-6">Customer <span className="text-blue-600">Reviews</span></h2>
-              <div className="space-y-4">
-                <div className="flex items-center gap-4">
-                  <span className="text-5xl font-black tracking-tighter">{reviewStats.ratingValue}</span>
-                  <div>
-                    <div className="flex items-center gap-1 text-yellow-400">
-                      {[...Array(5)].map((_, i) => (
-                        <Star key={i} size={16} fill={i < reviewStats.filledStars ? 'currentColor' : 'none'} />
-                      ))}
-                    </div>
-                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mt-1">
-                      {isRoyalBluePuffer ? `${reviewStats.countLabel} (Not Verified)` : 'Global Average Rating'}
-                    </p>
-                  </div>
-                </div>
-                
-                  <div className="space-y-2 pt-6">
-                    {[5, 4, 3, 2, 1].map(star => (
-                      <div key={star} className="flex items-center gap-4">
-                        <span className="text-[10px] font-black text-gray-400 w-4">{star}</span>
-                        <div className="flex-grow h-2 bg-gray-100 rounded-full overflow-hidden">
-                          <div 
-                            className="h-full bg-yellow-400 rounded-full" 
-                            style={{ width: `${reviewStats.percentages[star] ?? 0}%` }}
-                          ></div>
-                        </div>
-                        <span className="text-[10px] font-black text-gray-400 w-8">{reviewStats.percentages[star] ?? 0}%</span>
-                      </div>
-                    ))}
-                  </div>
-              </div>
-            </div>
-
-            <div className="lg:col-span-8 space-y-12">
-              {product.reviews && product.reviews.length > 0 ? product.reviews.map(review => (
-                <div key={review.id} className="space-y-4 animate-fadeIn">
-                  <div className="flex justify-between items-start">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center font-black text-xs text-gray-400">
-                        {review.user?.[0] || 'U'}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h5 className="text-xs font-black uppercase tracking-tight">{review.user}</h5>
-                          {review.country && (
-                            <span className="text-[8px] font-bold text-gray-400 uppercase tracking-widest bg-gray-50 px-1.5 py-0.5 rounded border border-gray-100">{review.country}</span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1 text-yellow-400 mt-0.5">
-                          {[...Array(5)].map((_, i) => (
-                            <Star key={i} size={10} fill={i < review.rating ? 'currentColor' : 'none'} />
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                    <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">{review.date}</span>
-                  </div>
-                  <p className="text-sm text-gray-600 font-medium leading-relaxed">
-                    "{review.comment}"
-                  </p>
-                  <div className="flex items-center gap-4 pt-2">
-                    <button className="text-[10px] font-black uppercase tracking-widest text-gray-400 hover:text-black">Helpful</button>
-                    <span className="text-gray-200">|</span>
-                    <button className="text-[10px] font-black uppercase tracking-widest text-gray-400 hover:text-black">Report</button>
-                  </div>
-                </div>
-              )) : !isRoyalBluePuffer ? (
-                <p className="text-gray-400 font-bold uppercase text-[10px] tracking-widest">No reviews yet for this product.</p>
-              ) : null}
-
-              {isRoyalBluePuffer && (
-                <div className="space-y-8">
-                  <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-black uppercase tracking-wider text-amber-900">
-                        Sample Reviews — Not Verified Customer Reviews
-                      </p>
-                      <p className="text-xs text-amber-800 mt-1">
-                        Showing {Math.min(visibleSampleCount, ROYAL_BLUE_PUFFER_SAMPLE_REVIEWS.length)} of {ROYAL_BLUE_PUFFER_SAMPLE_REVIEWS.length} illustrative sample reviews (not verified customer purchases).
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="space-y-8">
-                    {ROYAL_BLUE_PUFFER_SAMPLE_REVIEWS.slice(0, visibleSampleCount).map(review => (
-                      <div key={review.id} className="space-y-3 border-b border-gray-100 pb-6 last:border-b-0 animate-fadeIn">
-                        <div className="flex flex-wrap justify-between items-start gap-2">
-                          <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center font-black text-xs text-gray-500">
-                              {review.user?.[0] || 'U'}
-                            </div>
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h5 className="text-xs font-black uppercase tracking-tight">{review.user}</h5>
-                                {review.country && (
-                                  <span className="text-[8px] font-bold text-gray-400 uppercase tracking-widest bg-gray-50 px-1.5 py-0.5 rounded border border-gray-100">{review.country}</span>
-                                )}
-                                <span className="text-[9px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
-                                  Sample Reviews — Not Verified Customer Reviews
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1 text-yellow-400 mt-1">
-                                {[...Array(5)].map((_, i) => (
-                                  <Star key={i} size={10} fill={i < review.rating ? 'currentColor' : 'none'} />
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                          <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">{review.date}</span>
-                        </div>
-                        <p className="text-sm text-gray-600 font-medium leading-relaxed">
-                          "{review.comment}"
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {isRoyalBluePuffer && visibleSampleCount < ROYAL_BLUE_PUFFER_SAMPLE_REVIEWS.length ? (
-                <button
-                  type="button"
-                  onClick={() => setVisibleSampleCount(prev => Math.min(prev + 40, ROYAL_BLUE_PUFFER_SAMPLE_REVIEWS.length))}
-                  className="w-full py-4 border-2 border-dashed border-gray-200 rounded-2xl text-[10px] font-black uppercase tracking-[0.3em] text-gray-500 hover:border-blue-600 hover:text-blue-600 transition-all"
-                >
-                  Load More Reviews ({ROYAL_BLUE_PUFFER_SAMPLE_REVIEWS.length - visibleSampleCount} remaining)
-                </button>
-              ) : !isRoyalBluePuffer ? (
-                <button className="w-full py-4 border-2 border-dashed border-gray-200 rounded-2xl text-[10px] font-black uppercase tracking-[0.3em] text-gray-400 hover:border-blue-600 hover:text-blue-600 transition-all">
-                  Load More Reviews
-                </button>
-              ) : null}
-            </div>
-          </div>
-        </div>
+        {/* Real Moderated Customer Reviews Section */}
+        <ProductReviewsSection product={product} onStatsChange={setLiveReviewStats} />
         {/* Related Products Section */}
         <div className="mt-24 pt-24 border-t border-gray-100">
           <div className="flex justify-between items-end mb-12">
@@ -881,9 +774,10 @@ Secure international payment confirmation.`;
                     referrerPolicy="no-referrer"
                     onError={(e) => handleImageError(e, p.image)}
                   />
-                  <div className="absolute top-2 right-2 bg-white/90 backdrop-blur-md px-2 py-1 rounded-lg text-[8px] md:text-[10px] font-black shadow-sm">
+                  <div className="absolute top-2 left-2 bg-white/90 backdrop-blur-md px-2 py-1 rounded-lg text-[8px] md:text-[10px] font-black shadow-sm">
                     ⭐ {p.rating}
                   </div>
+                  <CardActionStack product={p} />
                 </div>
                 <div>
                   <h4 className="font-black uppercase tracking-tight text-[10px] md:text-xs line-clamp-1 group-hover:text-blue-600 transition-colors">{p.name}</h4>
@@ -894,6 +788,18 @@ Secure international payment confirmation.`;
           </div>
         </div>
       </div>
+
+      {sizeGuideCategory && (
+        <SizeGuideModal
+          isOpen={isSizeGuideOpen}
+          onClose={() => setIsSizeGuideOpen(false)}
+          initialCategory={sizeGuideCategory}
+          availableSizes={product.sizes}
+          selectedSize={selectedSize}
+          productName={product.name}
+          onSelectSize={setSelectedSize}
+        />
+      )}
     </div>
   );
 };

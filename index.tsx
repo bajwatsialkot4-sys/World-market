@@ -4,6 +4,7 @@ import { HelmetProvider } from 'react-helmet-async';
 import './index.css';
 import App from './App';
 import { StoreProvider } from './context/StoreContext';
+import { ShopperProvider } from './context/ShopperContext';
 // @ts-ignore - virtual module handled by vite-plugin-pwa
 import { registerSW } from 'virtual:pwa-register';
 
@@ -25,7 +26,9 @@ root.render(
   <React.StrictMode>
     <HelmetProvider>
       <StoreProvider>
-        <App />
+        <ShopperProvider>
+          <App />
+        </ShopperProvider>
       </StoreProvider>
     </HelmetProvider>
   </React.StrictMode>

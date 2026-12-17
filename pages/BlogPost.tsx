@@ -4,6 +4,7 @@ import { useStore } from '../context/StoreContext';
 import { BLOG_POSTS } from '../constants';
 import { Calendar, User, ArrowLeft, Tag, ShoppingCart, Star, Eye } from 'lucide-react';
 import SEO, { getSiteOrigin } from '../components/SEO';
+import { CardActionStack } from '../components/ProductActionButtons';
 import { BRAND_LOGO_ORIGINAL_URL } from '../utils/imageOptimization';
 
 const BlogPost: React.FC = () => {
@@ -231,6 +232,7 @@ const BlogPost: React.FC = () => {
                       <ShoppingCart size={18} />
                     </button>
                   </div>
+                  <CardActionStack product={p} />
                 </div>
                 <div className="px-2">
                   <div className="flex justify-between items-center mb-1">

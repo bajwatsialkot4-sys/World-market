@@ -859,5 +859,192 @@ service cloud.firestore {
       allow create, update: if isVerifiedAdmin() && isValidId(skuKey) && isValidSkuIndex(incoming(), skuKey);
       allow delete: if isVerifiedAdmin() && isValidId(skuKey);
     }
+
+    // --- Logged-In Customer Synced Wishlists (Owner-Only) ---
+    function isValidWishlist(data, uid) {
+      return data.keys().hasAll(['uid', 'productIds', 'updatedAt'])
+          && data.keys().hasOnly(['uid', 'productIds', 'updatedAt'])
+          && data.uid == uid
+          && data.productIds is list
+          && data.productIds.size() <= 100
+          && (data.productIds.size() == 0 || (data.productIds[0] is string && data.productIds[0].size() >= 1 && data.productIds[0].size() <= 128))
+          && data.updatedAt == request.time;
+    }
+
+    match /userWishlists/{uid} {
+      allow get, delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update: if isSignedIn()
+          && isValidId(uid)
+          && request.auth.uid == uid
+          && isValidWishlist(incoming(), uid);
+    }
+
+    // --- Moderated Customer Product Reviews (PII Isolated, Admin Approved) ---
+    function isValidReviewId(id) {
+      return id is string && id.size() == 44 && id.matches('^rev_[a-f0-9]{40}$');
+    }
+
+    function isValidReviewPhotoMeta(item) {
+      return item is map
+          && item.keys().hasAll(['id', 'name', 'mimeType', 'size', 'storageType'])
+          && item.keys().hasOnly(['id', 'name', 'mimeType', 'size', 'storageType'])
+          && isValidId(item.id)
+          && item.name is string && item.name.size() >= 1 && item.name.size() <= 200
+          && item.mimeType is string && item.mimeType in ['image/png', 'image/jpeg', 'image/webp']
+          && item.size is int && item.size >= 1 && item.size <= 550000
+          && item.storageType == 'firestore';
+    }
+
+    function isValidReviewPhotoMetaList(items) {
+      return items is list
+          && items.size() <= 3
+          && (items.size() < 1 || isValidReviewPhotoMeta(items[0]))
+          && (items.size() < 2 || isValidReviewPhotoMeta(items[1]))
+          && (items.size() < 3 || isValidReviewPhotoMeta(items[2]));
+    }
+
+    function isValidReviewPhotoDoc(data, photoId) {
+      return data.keys().hasAll(['id', 'name', 'mimeType', 'size', 'dataUrl', 'createdAt'])
+          && data.keys().hasOnly(['id', 'name', 'mimeType', 'size', 'dataUrl', 'createdAt'])
+          && data.id == photoId
+          && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+          && data.mimeType is string && data.mimeType in ['image/png', 'image/jpeg', 'image/webp']
+          && data.size is int && data.size >= 1 && data.size <= 550000
+          && data.dataUrl is string && data.dataUrl.size() >= 30 && data.dataUrl.size() <= 780000
+          && (
+            (data.mimeType == 'image/png' && data.dataUrl[0:22] == 'data:image/png;base64,') ||
+            (data.mimeType == 'image/jpeg' && data.dataUrl[0:23] == 'data:image/jpeg;base64,') ||
+            (data.mimeType == 'image/webp' && data.dataUrl[0:23] == 'data:image/webp;base64,')
+          )
+          && data.createdAt == request.time;
+    }
+
+    function isValidProductReviewCreate(data, reviewId) {
+      return data.keys().hasAll([
+            'id', 'productId', 'productName', 'authorUid', 'authorName', 'authorCountry',
+            'rating', 'qualityRating', 'fabricRating', 'deliveryRating', 'sizeFit',
+            'sizePurchased', 'colorPurchased', 'title', 'comment', 'qualityNote',
+            'fabricNote', 'sizeNote', 'deliveryNote', 'photos', 'status',
+            'verifiedPurchase', 'hasPurchaseClaim', 'moderationNote', 'moderatedBy',
+            'moderatedAt', 'createdAt', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'id', 'productId', 'productName', 'authorUid', 'authorName', 'authorCountry',
+            'rating', 'qualityRating', 'fabricRating', 'deliveryRating', 'sizeFit',
+            'sizePurchased', 'colorPurchased', 'title', 'comment', 'qualityNote',
+            'fabricNote', 'sizeNote', 'deliveryNote', 'photos', 'status',
+            'verifiedPurchase', 'hasPurchaseClaim', 'moderationNote', 'moderatedBy',
+            'moderatedAt', 'createdAt', 'updatedAt'
+          ])
+          && data.id == reviewId
+          && isValidId(data.productId)
+          && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 200
+          && data.authorUid is string && (data.authorUid == '' || (isSignedIn() && data.authorUid == request.auth.uid))
+          && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+          && data.authorCountry is string && data.authorCountry.size() <= 80
+          && data.rating is int && data.rating >= 1 && data.rating <= 5
+          && data.qualityRating is int && data.qualityRating >= 0 && data.qualityRating <= 5
+          && data.fabricRating is int && data.fabricRating >= 0 && data.fabricRating <= 5
+          && data.deliveryRating is int && data.deliveryRating >= 0 && data.deliveryRating <= 5
+          && data.sizeFit is string && data.sizeFit in ['', 'Runs Small', 'True to Size', 'Runs Large']
+          && data.sizePurchased is string && data.sizePurchased.size() <= 40
+          && data.colorPurchased is string && data.colorPurchased.size() <= 60
+          && data.title is string && data.title.size() <= 120
+          && data.comment is string && data.comment.size() >= 10 && data.comment.size() <= 1500
+          && data.qualityNote is string && data.qualityNote.size() <= 300
+          && data.fabricNote is string && data.fabricNote.size() <= 300
+          && data.sizeNote is string && data.sizeNote.size() <= 300
+          && data.deliveryNote is string && data.deliveryNote.size() <= 300
+          && isValidReviewPhotoMetaList(data.photos)
+          && data.status == 'pending'
+          && data.verifiedPurchase == false
+          && data.hasPurchaseClaim is bool
+          && data.moderationNote == ''
+          && data.moderatedBy == ''
+          && data.moderatedAt == null
+          && data.createdAt == request.time
+          && data.updatedAt == request.time;
+    }
+
+    function isValidProductReviewAdminUpdate(data, prev) {
+      return data.diff(prev).affectedKeys().hasOnly([
+            'status', 'verifiedPurchase', 'moderationNote', 'moderatedBy', 'moderatedAt', 'updatedAt'
+          ])
+          && data.id == prev.id
+          && data.productId == prev.productId
+          && data.createdAt == prev.createdAt
+          && data.status is string && data.status in ['pending', 'approved', 'rejected']
+          && data.verifiedPurchase is bool
+          && data.moderationNote is string && data.moderationNote.size() <= 400
+          && data.moderatedBy is string && data.moderatedBy.size() <= 160
+          && (data.moderatedAt == null || data.moderatedAt is timestamp)
+          && data.updatedAt is timestamp;
+    }
+
+    function isValidReviewPrivateMeta(data, reviewId) {
+      return data.keys().hasAll([
+            'reviewId', 'reviewerEmail', 'orderReference', 'matchedOrderId',
+            'matchedOrderConfirmation', 'matchedPaymentConfirmed', 'createdAt'
+          ])
+          && data.keys().hasOnly([
+            'reviewId', 'reviewerEmail', 'orderReference', 'matchedOrderId',
+            'matchedOrderConfirmation', 'matchedPaymentConfirmed', 'createdAt'
+          ])
+          && data.reviewId == reviewId
+          && isValidEmail(data.reviewerEmail)
+          && data.orderReference is string && data.orderReference.size() <= 80
+          && data.matchedOrderId is string && data.matchedOrderId.size() <= 128
+          && data.matchedOrderConfirmation is string && data.matchedOrderConfirmation.size() <= 64
+          && data.matchedPaymentConfirmed is bool
+          && data.createdAt == request.time;
+    }
+
+    match /productReviews/{reviewId} {
+      allow get: if isValidReviewId(reviewId) && (
+        existing().status == 'approved' ||
+        isVerifiedAdmin() ||
+        (isSignedIn() && existing().authorUid == request.auth.uid)
+      );
+      allow list: if (
+        (resource.data.status == 'approved' && request.query.limit <= 100) ||
+        (isVerifiedAdmin() && request.query.limit <= 500) ||
+        (isSignedIn() && resource.data.authorUid == request.auth.uid && request.query.limit <= 100)
+      );
+      allow create: if isValidReviewId(reviewId)
+          && !exists(/databases/$(database)/documents/productReviews/$(reviewId))
+          && isValidProductReviewCreate(incoming(), reviewId);
+      allow update: if isVerifiedAdmin()
+          && isValidReviewId(reviewId)
+          && isValidProductReviewAdminUpdate(incoming(), existing());
+      allow delete: if isVerifiedAdmin() && isValidReviewId(reviewId);
+
+      match /private/{docId} {
+        allow get, list: if isVerifiedAdmin();
+        allow create: if isValidReviewId(reviewId)
+            && docId == 'meta'
+            && !exists(/databases/$(database)/documents/productReviews/$(reviewId)/private/meta)
+            && existsAfter(/databases/$(database)/documents/productReviews/$(reviewId))
+            && isValidReviewPrivateMeta(incoming(), reviewId);
+        allow update: if false;
+        allow delete: if isVerifiedAdmin() && isValidReviewId(reviewId) && isValidId(docId);
+      }
+
+      match /photos/{photoId} {
+        allow get, list: if isValidReviewId(reviewId) && (
+          isVerifiedAdmin() ||
+          (exists(/databases/$(database)/documents/productReviews/$(reviewId))
+            && get(/databases/$(database)/documents/productReviews/$(reviewId)).data.status == 'approved')
+        );
+        allow create: if isValidReviewId(reviewId)
+            && isValidId(photoId)
+            && !exists(/databases/$(database)/documents/productReviews/$(reviewId)/photos/$(photoId))
+            && existsAfter(/databases/$(database)/documents/productReviews/$(reviewId))
+            && hasAttachmentId(getAfter(/databases/$(database)/documents/productReviews/$(reviewId)).data.photos, photoId)
+            && isValidReviewPhotoDoc(incoming(), photoId);
+        allow update: if false;
+        allow delete: if isVerifiedAdmin() && isValidReviewId(reviewId) && isValidId(photoId);
+      }
+    }
   }
 }

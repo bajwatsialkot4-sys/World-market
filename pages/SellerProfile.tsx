@@ -4,6 +4,7 @@ import { useStore } from '../context/StoreContext';
 import { SELLERS } from '../constants';
 import { Star, CheckCircle, MapPin, MessageCircle, ShoppingBag, Award, Clock, Eye, ShieldCheck } from 'lucide-react';
 import SEO from '../components/SEO';
+import { CardActionStack } from '../components/ProductActionButtons';
 
 const SellerProfile: React.FC = () => {
   const { sellerId } = useParams();
@@ -147,6 +148,7 @@ const SellerProfile: React.FC = () => {
                     <ShoppingBag size={18} />
                   </button>
                 </div>
+                <CardActionStack product={p} />
               </div>
               <div className="px-2">
                 <div className="flex justify-between items-center mb-1">

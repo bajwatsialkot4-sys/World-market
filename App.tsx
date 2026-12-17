@@ -33,6 +33,8 @@ const SportStore = lazy(() => import('./pages/SportStore'));
 const RequestSample = lazy(() => import('./pages/RequestSample'));
 const WholesaleQuote = lazy(() => import('./pages/WholesaleQuote'));
 const Account = lazy(() => import('./pages/Account'));
+const Wishlist = lazy(() => import('./pages/Wishlist'));
+const Compare = lazy(() => import('./pages/Compare'));
 
 const RouteRealtimeGate: React.FC = () => {
   const { pathname } = useLocation();
@@ -117,6 +119,8 @@ const App: React.FC = () => {
               <Route path="/request-sample" element={<RequestSample />} />
               <Route path="/wholesale-quote" element={<WholesaleQuote />} />
               <Route path="/account" element={<Account />} />
+              <Route path="/wishlist" element={<Wishlist />} />
+              <Route path="/compare" element={<Compare />} />
 
               {/* Clean Dynamic Multi-Show Routing (e.g. /arslan, /arslan/products) */}
               <Route path="/:showName" element={<Home />} />
@@ -134,6 +138,8 @@ const App: React.FC = () => {
               <Route path="/:showName/wholesale-quote" element={<WholesaleQuote />} />
               <Route path="/:showName/account" element={<Account />} />
               <Route path="/:showName/track-order" element={<TrackOrder />} />
+              <Route path="/:showName/wishlist" element={<Wishlist />} />
+              <Route path="/:showName/compare" element={<Compare />} />
             </Routes>
           </Suspense>
         </Layout>

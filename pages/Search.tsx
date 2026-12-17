@@ -6,6 +6,7 @@ import { CATEGORIES } from '../constants';
 import { Search as SearchIcon, Filter, Grid, List as ListIcon, Star, ArrowRight, ShoppingBag, TrendingUp, Truck, Globe } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import SEO from '../components/SEO';
+import { CardActionStack } from '../components/ProductActionButtons';
 
 const getSafeTime = (datePosted: any): number => {
   if (!datePosted) return 0;
@@ -342,6 +343,7 @@ const Search: React.FC = () => {
                                }
                              }}
                            />
+                           <CardActionStack product={product} />
                         </Link>
 
                         {/* Info area */}
@@ -382,7 +384,7 @@ const Search: React.FC = () => {
                                  />
                                ))}
                              </div>
-                             <span className="text-xs text-blue-600 font-medium hover:text-[#c45500] hover:underline cursor-pointer">{((product.sales || 0) * 1.5).toFixed(0)}</span>
+                             <span className="text-xs text-gray-600 font-semibold">{Number(product.rating || 0).toFixed(1)}</span>
                            </div>
 
                            {/* Price */}

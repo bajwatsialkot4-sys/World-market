@@ -417,6 +417,96 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["sku", "productId", "productName", "variantId", "updatedAt"]
+    },
+    "UserWishlist": {
+      "title": "User Wishlist",
+      "description": "Owner-only synced list of saved product IDs for a signed-in customer",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "productIds": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "type": "string", "maxLength": 128 }
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "productIds", "updatedAt"]
+    },
+    "ProductReview": {
+      "title": "Product Review",
+      "description": "Moderated customer product review (contains no customer PII; email and order references live in private/meta)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 200 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "authorCountry": { "type": "string", "maxLength": 80 },
+        "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "qualityRating": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "fabricRating": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "deliveryRating": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "sizeFit": { "type": "string", "enum": ["", "Runs Small", "True to Size", "Runs Large"] },
+        "sizePurchased": { "type": "string", "maxLength": 40 },
+        "colorPurchased": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "maxLength": 120 },
+        "comment": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "qualityNote": { "type": "string", "maxLength": 300 },
+        "fabricNote": { "type": "string", "maxLength": 300 },
+        "sizeNote": { "type": "string", "maxLength": 300 },
+        "deliveryNote": { "type": "string", "maxLength": 300 },
+        "photos": { "type": "array", "maxItems": 3 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "verifiedPurchase": { "type": "boolean" },
+        "hasPurchaseClaim": { "type": "boolean" },
+        "moderationNote": { "type": "string", "maxLength": 400 },
+        "moderatedBy": { "type": "string", "maxLength": 160 },
+        "moderatedAt": { "type": ["string", "null"], "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "productId", "productName", "authorUid", "authorName", "authorCountry",
+        "rating", "qualityRating", "fabricRating", "deliveryRating", "sizeFit",
+        "sizePurchased", "colorPurchased", "title", "comment", "qualityNote",
+        "fabricNote", "sizeNote", "deliveryNote", "photos", "status",
+        "verifiedPurchase", "hasPurchaseClaim", "moderationNote", "moderatedBy",
+        "moderatedAt", "createdAt", "updatedAt"
+      ]
+    },
+    "ProductReviewPrivateMeta": {
+      "title": "Product Review Private Metadata",
+      "description": "Admin-only private author email and optional order verification reference for a product review",
+      "type": "object",
+      "properties": {
+        "reviewId": { "type": "string", "maxLength": 64 },
+        "reviewerEmail": { "type": "string", "maxLength": 160 },
+        "orderReference": { "type": "string", "maxLength": 80 },
+        "matchedOrderId": { "type": "string", "maxLength": 128 },
+        "matchedOrderConfirmation": { "type": "string", "maxLength": 64 },
+        "matchedPaymentConfirmed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reviewId", "reviewerEmail", "orderReference", "matchedOrderId",
+        "matchedOrderConfirmation", "matchedPaymentConfirmed", "createdAt"
+      ]
+    },
+    "ProductReviewPhoto": {
+      "title": "Product Review Photo",
+      "description": "Client-compressed customer review photo (PNG/JPG/WEBP, <= 550 KB) stored as a subcollection document",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "mimeType": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp"] },
+        "size": { "type": "integer", "minimum": 1, "maximum": 550000 },
+        "dataUrl": { "type": "string", "maxLength": 780000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "mimeType", "size", "dataUrl", "createdAt"]
     }
   },
   "firestore": {
@@ -519,6 +609,22 @@
     "/skuIndex/{skuKey}": {
       "schema": "SkuIndex",
       "description": "Admin-only SKU uniqueness index keyed by normalized uppercase SKU"
+    },
+    "/userWishlists/{uid}": {
+      "schema": "UserWishlist",
+      "description": "Owner-only synced wishlist for signed-in customers"
+    },
+    "/productReviews/{reviewId}": {
+      "schema": "ProductReview",
+      "description": "Moderated customer product reviews (public read for approved only; deterministic ID per product+email prevents duplicates)"
+    },
+    "/productReviews/{reviewId}/private/{docId}": {
+      "schema": "ProductReviewPrivateMeta",
+      "description": "Admin-only private reviewer email and order verification metadata"
+    },
+    "/productReviews/{reviewId}/photos/{photoId}": {
+      "schema": "ProductReviewPhoto",
+      "description": "Compressed review photo uploads (readable publicly only when parent review is approved, or by verified admin)"
     }
   }
 }
