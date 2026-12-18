@@ -117,6 +117,11 @@ const AdminOrderTrackingSection: React.FC<AdminOrderTrackingSectionProps> = ({
     setInternalNotes(order.internalNotes || '');
   }, [order.id, order.updatedAt, order.status, order.paymentStatus, order.trackingNumber, order.shippingCarrier, order.trackingUrl, order.estimatedDeliveryDate, order.requiresProduction, order.internalNotes]);
 
+  const automatedEmailLogs = useMemo(
+    () => orderEmailLogs.filter((log) => log.kind !== 'manual_gmail'),
+    [orderEmailLogs]
+  );
+
   const sentEventsSet = useMemo(() => {
     const set = new Set<string>();
     for (const log of orderEmailLogs) {
@@ -633,15 +638,15 @@ const AdminOrderTrackingSection: React.FC<AdminOrderTrackingSectionProps> = ({
       {/* Per-Order Email Logs */}
       <div className="space-y-2">
         <h5 className="text-[10px] font-black uppercase tracking-widest text-gray-500">
-          Email Delivery Logs ({orderEmailLogs.length})
+          Automated Email Delivery Logs ({automatedEmailLogs.length})
         </h5>
-        {orderEmailLogs.length === 0 ? (
+        {automatedEmailLogs.length === 0 ? (
           <p className="text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-xl p-3">
-            No emails logged for this order yet.
+            No automated emails logged for this order yet.
           </p>
         ) : (
           <div className="space-y-2">
-            {orderEmailLogs.map((log) => (
+            {automatedEmailLogs.map((log) => (
               <div
                 key={log.id}
                 className="bg-white border border-gray-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"

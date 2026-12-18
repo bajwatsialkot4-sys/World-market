@@ -29,7 +29,20 @@ const STATUS_BADGE: Record<string, string> = {
   sent: 'bg-emerald-100 text-emerald-800 border-emerald-200',
   failed: 'bg-red-100 text-red-800 border-red-200',
   not_configured: 'bg-amber-100 text-amber-800 border-amber-200',
-  skipped_duplicate: 'bg-gray-100 text-gray-700 border-gray-200'
+  skipped_duplicate: 'bg-gray-100 text-gray-700 border-gray-200',
+  prepared: 'bg-amber-50 text-amber-800 border-amber-200',
+  gmail_opened: 'bg-blue-50 text-blue-800 border-blue-200',
+  admin_confirmed_sent: 'bg-teal-50 text-teal-800 border-teal-200'
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  sent: 'Sent',
+  failed: 'Failed',
+  not_configured: 'Not Configured',
+  skipped_duplicate: 'Skipped Duplicate',
+  prepared: 'Prepared',
+  gmail_opened: 'Gmail Opened',
+  admin_confirmed_sent: 'Admin Confirmed Sent'
 };
 
 const formatDateTime = (iso?: string | null): string => {
@@ -108,11 +121,20 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
     const q = search.trim().toLowerCase();
     return logs.filter((log) => {
       if (statusFilter !== 'ALL' && log.status !== statusFilter) return false;
-      if (kindFilter !== 'ALL' && log.kind !== kindFilter) return false;
+      if (kindFilter === 'manual_gmail_seller') {
+        if (log.kind !== 'manual_gmail' || log.recipientRole !== 'seller') return false;
+      } else if (kindFilter === 'manual_gmail_customer') {
+        if (log.kind !== 'manual_gmail' || log.recipientRole === 'seller') return false;
+      } else if (kindFilter !== 'ALL' && log.kind !== kindFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         (log.recipientEmail || '').toLowerCase().includes(q) ||
         (log.event || '').toLowerCase().includes(q) ||
+        (log.emailTypeLabel || '').toLowerCase().includes(q) ||
+        (log.sellerName || '').toLowerCase().includes(q) ||
+        (log.sellerId || '').toLowerCase().includes(q) ||
         (log.orderId || '').toLowerCase().includes(q) ||
         (log.orderConfirmationNumber || '').toLowerCase().includes(q) ||
         (log.subject || '').toLowerCase().includes(q)
@@ -138,7 +160,7 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
             Email <span className="text-blue-600 underline">Notifications &amp; Logs</span>
           </h3>
           <p className="text-xs text-gray-500 mt-1">
-            Automated order lifecycle and abandoned cart reminder delivery history via Resend.
+            Automated delivery history (Resend) and admin-prepared Manual Gmail records.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -273,7 +295,7 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
           <p className="text-2xl font-black text-gray-900 mt-1">{counts.total}</p>
         </div>
         <div className="bg-white rounded-2xl border border-gray-200 p-5">
-          <p className="text-[10px] font-black uppercase tracking-widest text-emerald-600">Sent</p>
+          <p className="text-[10px] font-black uppercase tracking-widest text-emerald-600">Sent (Provider)</p>
           <p className="text-2xl font-black text-emerald-700 mt-1">{counts.sent}</p>
         </div>
         <div className="bg-white rounded-2xl border border-gray-200 p-5">
@@ -304,6 +326,9 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
           className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-bold"
         >
           <option value="ALL">All Types</option>
+          <option value="manual_gmail">Manual Gmail (All)</option>
+          <option value="manual_gmail_customer">Manual Gmail — Customer</option>
+          <option value="manual_gmail_seller">Manual Gmail — Seller</option>
           <option value="order_event">Order Events</option>
           <option value="abandoned_cart">Abandoned Cart</option>
           <option value="test">Test</option>
@@ -314,7 +339,10 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
           className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-bold"
         >
           <option value="ALL">All Statuses</option>
-          <option value="sent">Sent</option>
+          <option value="sent">Sent (Provider)</option>
+          <option value="prepared">Prepared (Manual)</option>
+          <option value="gmail_opened">Gmail Opened</option>
+          <option value="admin_confirmed_sent">Admin Confirmed Sent</option>
           <option value="failed">Failed</option>
           <option value="not_configured">Not Configured</option>
           <option value="skipped_duplicate">Skipped Duplicate</option>
@@ -356,10 +384,36 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
                       {formatDateTime(log.updatedAt)}
                     </td>
                     <td className="px-5 py-4">
-                      <p className="font-black uppercase text-gray-900">{log.event}</p>
-                      <p className="text-[10px] font-mono text-gray-500">
-                        {log.orderConfirmationNumber || log.orderId || log.cartId || log.kind}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {log.kind === 'manual_gmail' && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded border text-[9px] font-black uppercase ${
+                              log.recipientRole === 'seller'
+                                ? 'bg-purple-50 text-purple-800 border-purple-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {log.recipientRole === 'seller' ? 'Seller' : 'Customer'}
+                          </span>
+                        )}
+                        <p className="font-black uppercase text-gray-900">{log.emailTypeLabel || log.event}</p>
+                      </div>
+                      <p className="text-[10px] font-mono text-gray-500 mt-0.5">
+                        {log.orderConfirmationNumber
+                          ? `Order: ${log.orderConfirmationNumber}`
+                          : log.orderId
+                          ? `Order: #${log.orderId.slice(-8)}`
+                          : ''}
+                        {log.sellerId
+                          ? `${log.orderConfirmationNumber || log.orderId ? ' • ' : ''}Seller: #${log.sellerId}`
+                          : ''}
+                        {!log.orderConfirmationNumber && !log.orderId && !log.sellerId
+                          ? log.cartId || log.kind
+                          : ''}
                       </p>
+                      {log.sellerName && (
+                        <p className="text-[10px] text-purple-700 font-semibold">{log.sellerName}</p>
+                      )}
                     </td>
                     <td className="px-5 py-4 max-w-xs">
                       <p className="font-bold text-gray-900 truncate">{log.recipientEmail}</p>
@@ -372,12 +426,18 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
                           STATUS_BADGE[log.status] || 'bg-gray-100 text-gray-700 border-gray-200'
                         }`}
                       >
-                        {log.status.replace('_', ' ')}
+                        {STATUS_LABEL[log.status] || log.status.replace(/_/g, ' ')}
                       </span>
+                      {log.kind === 'manual_gmail' && (
+                        <p className="text-[10px] text-gray-400 mt-1">
+                          Manual • Not delivery-confirmed
+                        </p>
+                      )}
                     </td>
                     <td className="px-5 py-4 text-gray-600 font-bold">{log.attempts}</td>
                     <td className="px-5 py-4 text-right whitespace-nowrap">
-                      {(log.status === 'failed' || log.status === 'not_configured') &&
+                      {log.kind !== 'manual_gmail' &&
+                      (log.status === 'failed' || log.status === 'not_configured') &&
                       (Boolean(log.payloadSnapshot) || (log.kind === 'order_event' && Boolean(log.orderId))) ? (
                         <button
                           type="button"
@@ -392,6 +452,14 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
                           )}
                           <span>Retry</span>
                         </button>
+                      ) : log.kind === 'manual_gmail' ? (
+                        <span className="text-[10px] font-semibold text-gray-500">
+                          {log.gmailOpened
+                            ? log.gmailOpenedVia === 'mailto'
+                              ? 'Manual (Mail app)'
+                              : 'Manual (Gmail)'
+                            : 'Manual (Draft)'}
+                        </span>
                       ) : (
                         <span className="text-[10px] text-gray-400">
                           {log.providerMessageId ? `ID: ${log.providerMessageId.slice(0, 10)}…` : '—'}

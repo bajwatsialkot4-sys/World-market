@@ -10,23 +10,35 @@ import { useStore } from '../context/StoreContext';
 import { CATEGORIES } from '../constants';
 import { motion, AnimatePresence } from 'motion/react';
 import SEO from '../components/SEO';
+import {
+  formatOrderNumber,
+  formatReadableDate,
+  formatSingleLineProductNames,
+  isNonSellerSentinel,
+  isRecordOwnedBySeller
+} from '../utils/manualGmailTemplates';
 
 const SellerPanel: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { 
-    sales, products, sellers, notifications, unreadNotificationsCount,
+    sales, products, sellers, notifications,
     sellerEarnings, sellerPayouts, getSellerFinancials, updateSeller,
-    formatPrice, addProduct, updateSaleStatus, markNotificationAsRead 
+    formatPrice, addProduct, markNotificationAsRead 
   } = useStore();
 
   const [activeTab, setActiveTab] = useState<'orders' | 'earnings' | 'notifications'>('orders');
   const [isAddingProduct, setIsAddingProduct] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<any>(null);
 
-  const seller = sellers.find(s => s.id === id || s.showName === id);
+  const seller =
+    id && !isNonSellerSentinel(id)
+      ? sellers.find(s => s.id === id || s.showName === id)
+      : undefined;
   const sellerProducts = products.filter(p => p.sellerId === seller?.id);
-  const sellerSales = sales.filter(s => s.sellerId === seller?.id);
+  const sellerSales = sales
+    .filter(s => isRecordOwnedBySeller(s.sellerId, seller))
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   
   // Real-time seller financial data
   const sellerEarningsList = seller ? sellerEarnings.filter(e => e.sellerId === seller.id) : [];
@@ -139,8 +151,14 @@ const SellerPanel: React.FC = () => {
     }
   };
 
-  const sellerNotifications = notifications.filter(n => n.sellerId === seller.id || n.targetRole === 'seller');
+  // Strictly scope notifications to this seller only (never show other sellers' or admin alerts)
+  const sellerNotifications = notifications
+    .filter((n) => n.targetRole === 'seller' && isRecordOwnedBySeller(n.sellerId, seller))
+    .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   const unreadCount = sellerNotifications.filter(n => !n.isRead).length;
+  const unreadNewOrderCount = sellerNotifications.filter(
+    (n) => !n.isRead && n.type === 'New Order'
+  ).length;
 
   return (
     <div className="min-h-screen bg-[#F8F9FA] flex flex-col font-sans text-gray-900 pb-20">
@@ -223,6 +241,30 @@ const SellerPanel: React.FC = () => {
           {/* ORDERS TAB */}
           {activeTab === 'orders' && (
             <div className="space-y-4">
+              {unreadNewOrderCount > 0 && (
+                <div className="bg-green-50 border border-green-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 bg-green-600 text-white rounded-xl flex items-center justify-center shrink-0">
+                      <Bell size={18} />
+                    </div>
+                    <div>
+                      <p className="text-xs font-black uppercase text-green-900">
+                        {unreadNewOrderCount} New Order Notification{unreadNewOrderCount === 1 ? '' : 's'}
+                      </p>
+                      <p className="text-[11px] text-green-800">
+                        A customer order arrived through your personal referral link. Customer details remain protected for privacy.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('notifications')}
+                    className="bg-green-600 hover:bg-black text-white px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider shrink-0 transition-all"
+                  >
+                    View Notifications
+                  </button>
+                </div>
+              )}
               {sellerSales.length === 0 ? (
                 <div className="bg-white p-20 rounded-[2rem] border border-dashed text-center">
                    <ShoppingBag className="mx-auto mb-4 text-gray-200" size={48}/>
@@ -231,18 +273,22 @@ const SellerPanel: React.FC = () => {
               ) : (
                 sellerSales.map(order => {
                   const relatedEarning = sellerEarningsList.find(e => e.orderId === order.id);
+                  const orderNumberLabel = formatOrderNumber(order) || `#${order.id.slice(-8)}`;
+                  const productLabel = formatSingleLineProductNames(order.products) || 'Order Items';
                   return (
                     <div key={order.id} className="bg-white p-6 rounded-[2rem] border border-gray-100 shadow-sm flex flex-col md:flex-row justify-between items-center gap-6 group hover:shadow-xl hover:border-blue-200 transition-all">
-                      <div className="flex items-center gap-4 w-full md:w-auto">
+                      <div className="flex items-center gap-4 w-full md:w-auto min-w-0">
                          <div className="w-14 h-14 bg-gray-50 rounded-2xl flex items-center justify-center text-blue-600 shrink-0">
                             <ShoppingBag size={24}/>
                          </div>
-                         <div>
-                            <p className="text-sm font-black uppercase text-gray-900">Buyer: Private Customer</p>
-                            <div className="flex gap-2 mt-1">
-                              <span className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">[Details Protected]</span>
-                            </div>
-                            <p className="text-[10px] font-bold text-gray-400 mt-1 uppercase">ID: #{order.id.slice(-8)} • {new Date(order.date).toLocaleDateString()}</p>
+                         <div className="min-w-0">
+                            <p className="text-xs font-black uppercase text-gray-900 truncate">{productLabel}</p>
+                            <p className="text-[11px] font-bold text-gray-500 mt-0.5">
+                              Order: <span className="font-mono font-black text-gray-900">{orderNumberLabel}</span> • Buyer: Private Customer
+                            </p>
+                            <p className="text-[10px] font-bold text-gray-400 mt-0.5 uppercase">
+                              {formatReadableDate(order.date) || new Date(order.date).toLocaleDateString()} • [Customer Details Protected]
+                            </p>
                             
                             {/* Earnings Badge if order is completed */}
                             {order.status === 'Completed' && (
@@ -589,28 +635,100 @@ const SellerPanel: React.FC = () => {
                     <p className="text-[10px] font-black uppercase tracking-widest">No notifications alerts</p>
                   </div>
                ) : (
-                 sellerNotifications.map(n => (
-                   <div 
-                     key={n.id}
-                     onClick={() => markNotificationAsRead(n.id)}
-                     className={`p-6 flex gap-6 hover:bg-gray-50 transition-colors cursor-pointer ${!n.isRead ? 'bg-blue-50/20' : ''}`}
-                   >
-                     <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                       n.type === 'New Order' ? 'bg-green-50 text-green-600' : 
-                       n.type === 'Payout Paid' ? 'bg-purple-50 text-purple-600' :
-                       'bg-blue-50 text-blue-600'
-                     }`}>
-                       {n.type === 'New Order' ? <ShoppingBag size={20}/> : 
-                        n.type === 'Payout Paid' ? <DollarSign size={20}/> :
-                        <AlertCircle size={20}/>}
+                 sellerNotifications.map(n => {
+                   const isNewOrder = n.type === 'New Order';
+                   // Only look up inside this seller's own attributed orders
+                   const relatedOrder =
+                     isNewOrder && n.targetId
+                       ? sellerSales.find((o) => o.id === n.targetId) || null
+                       : null;
+                   const safeFallbackMessage = isNewOrder
+                     ? (n.message || '').replace(/\s*for delivery to .*$/i, '').trim()
+                     : n.message;
+
+                   return (
+                     <div 
+                       key={n.id}
+                       onClick={() => markNotificationAsRead(n.id)}
+                       className={`p-5 sm:p-6 flex flex-col sm:flex-row sm:items-start gap-4 hover:bg-gray-50 transition-colors cursor-pointer ${!n.isRead ? 'bg-blue-50/30' : ''}`}
+                     >
+                       <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
+                         isNewOrder ? 'bg-green-50 text-green-600' : 
+                         n.type === 'Payout Paid' ? 'bg-purple-50 text-purple-600' :
+                         'bg-blue-50 text-blue-600'
+                       }`}>
+                         {isNewOrder ? <ShoppingBag size={20}/> : 
+                          n.type === 'Payout Paid' ? <DollarSign size={20}/> :
+                          <AlertCircle size={20}/>}
+                       </div>
+                       <div className="flex-1 min-w-0 space-y-1.5">
+                         <div className="flex flex-wrap items-center gap-2">
+                           <p className="text-[10px] font-black uppercase text-gray-400">
+                             {new Date(n.timestamp).toLocaleString()}
+                           </p>
+                           {!n.isRead && (
+                             <span className="bg-blue-600 text-white text-[8px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider">
+                               New
+                             </span>
+                           )}
+                           {isNewOrder && (
+                             <span className="bg-green-100 text-green-800 text-[8px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider">
+                               New Order Notification
+                             </span>
+                           )}
+                         </div>
+                         <p className="text-xs font-black uppercase text-gray-900">
+                           {isNewOrder ? 'New Order Received Through Your Referral Link' : n.title}
+                         </p>
+                         {relatedOrder ? (
+                           <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs mt-1">
+                             <div>
+                               <span className="text-[9px] font-black uppercase text-gray-400 block">Order Number</span>
+                               <span className="font-mono font-black text-gray-900">
+                                 {formatOrderNumber(relatedOrder) || `#${relatedOrder.id.slice(-8)}`}
+                               </span>
+                             </div>
+                             <div>
+                               <span className="text-[9px] font-black uppercase text-gray-400 block">Order Status</span>
+                               <span className="font-black text-blue-700 uppercase text-[11px]">
+                                 {relatedOrder.status}
+                               </span>
+                             </div>
+                             <div className="sm:col-span-2">
+                               <span className="text-[9px] font-black uppercase text-gray-400 block">Product</span>
+                               <span className="font-bold text-gray-800 break-words">
+                                 {formatSingleLineProductNames(relatedOrder.products) || 'Order Items'}
+                               </span>
+                             </div>
+                             <div>
+                               <span className="text-[9px] font-black uppercase text-gray-400 block">Order Date</span>
+                               <span className="font-semibold text-gray-700">
+                                 {formatReadableDate(relatedOrder.date) || new Date(relatedOrder.date).toLocaleDateString()}
+                               </span>
+                             </div>
+                             <div className="flex items-end sm:justify-end">
+                               <button
+                                 type="button"
+                                 onClick={(e) => {
+                                   e.stopPropagation();
+                                   markNotificationAsRead(n.id);
+                                   setSelectedOrder(relatedOrder);
+                                 }}
+                                 className="bg-black hover:bg-blue-600 text-white px-3.5 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all"
+                               >
+                                 View Order
+                               </button>
+                             </div>
+                           </div>
+                         ) : (
+                           <p className="text-xs text-gray-500 font-medium">
+                             {safeFallbackMessage || n.title}
+                           </p>
+                         )}
+                       </div>
                      </div>
-                     <div>
-                        <p className="text-[10px] font-black uppercase text-gray-400 mb-1">{new Date(n.timestamp).toLocaleString()}</p>
-                        <p className="text-xs font-black uppercase text-gray-900 mb-1">{n.title}</p>
-                        <p className="text-xs text-gray-500 font-medium">{n.message}</p>
-                     </div>
-                   </div>
-                 ))
+                   );
+                 })
                )}
             </div>
           )}

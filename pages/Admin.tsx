@@ -41,8 +41,11 @@ import {
 import SEO from '../components/SEO';
 import { getProductStockStatus } from '../services/inventoryService';
 
+import { resolveAttributedSeller, getSellerDisplayName, normalizeCustomerEmail } from '../utils/manualGmailTemplates';
 const AdminInquiriesPanel = lazy(() => import('../components/AdminInquiriesPanel'));
 const AdminOrderTrackingSection = lazy(() => import('../components/AdminOrderTrackingSection'));
+const AdminManualGmailSection = lazy(() => import('../components/AdminManualGmailSection'));
+const AdminSellerWelcomeModal = lazy(() => import('../components/AdminSellerWelcomeModal'));
 const AdminEmailLogsPanel = lazy(() => import('../components/AdminEmailLogsPanel'));
 const AdminAbandonedCartsPanel = lazy(() => import('../components/AdminAbandonedCartsPanel'));
 const AdminCouponsPanel = lazy(() => import('../components/AdminCouponsPanel'));
@@ -128,6 +131,9 @@ const Admin: React.FC = () => {
   const [orderToComplete, setOrderToComplete] = useState<SaleRecord | null>(null);
   const [orderToCancel, setOrderToCancel] = useState<SaleRecord | null>(null);
   const [orderToDelete, setOrderToDelete] = useState<SaleRecord | null>(null);
+
+  // Seller Welcome Gmail Modal State
+  const [sellerForWelcomeEmail, setSellerForWelcomeEmail] = useState<SellerInfo | null>(null);
 
   // Earnings Modal State
   const [earningSeller, setEarningSeller] = useState<SellerInfo | null>(null);
@@ -1505,31 +1511,31 @@ const Admin: React.FC = () => {
 
             {/* Order Details Modal */}
             {selectedOrder && (
-              <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex items-center justify-center p-4 animate-fadeIn">
-                <div className="bg-white rounded-[2rem] shadow-2xl max-w-4xl w-full overflow-hidden animate-scaleIn">
-                  <div className="bg-black text-white p-8 flex justify-between items-center">
-                    <div>
-                      <h2 className="text-3xl font-black italic tracking-tighter uppercase">Order <span className="text-blue-500 underline">Summary</span></h2>
-                      <p className="text-gray-400 text-[10px] font-black uppercase tracking-widest mt-2 px-1">
+              <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex items-center justify-center p-2 sm:p-4 animate-fadeIn">
+                <div className="bg-white rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl max-w-4xl w-full overflow-hidden animate-scaleIn">
+                  <div className="bg-black text-white p-5 sm:p-8 flex justify-between items-center gap-3">
+                    <div className="min-w-0">
+                      <h2 className="text-2xl sm:text-3xl font-black italic tracking-tighter uppercase">Order <span className="text-blue-500 underline">Summary</span></h2>
+                      <p className="text-gray-400 text-[10px] font-black uppercase tracking-widest mt-1.5 sm:mt-2 px-1 break-all">
                         Order ID: #{selectedOrder.id}
                         {selectedOrder.orderConfirmationNumber ? ` • Ref: ${selectedOrder.orderConfirmationNumber}` : ''}
                       </p>
                     </div>
-                    <button onClick={() => setSelectedOrder(null)} className="bg-white/10 p-2 rounded-full hover:bg-white/20 transition-all text-white"><X size={20} /></button>
+                    <button onClick={() => setSelectedOrder(null)} className="bg-white/10 p-2 rounded-full hover:bg-white/20 transition-all text-white shrink-0"><X size={20} /></button>
                   </div>
-                  <div className="p-8 space-y-8 max-h-[70vh] overflow-y-auto">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                  <div className="p-4 sm:p-8 space-y-6 sm:space-y-8 max-h-[76vh] sm:max-h-[72vh] overflow-y-auto">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
                       <div>
                         <h4 className="text-[10px] font-black uppercase text-gray-400 tracking-widest mb-3">Customer Profile</h4>
                         <p className="text-sm font-black uppercase text-gray-900">{selectedOrder.customerName}</p>
                         <div className="flex flex-col gap-1.5 mt-2">
                           <p className="text-xs font-bold text-gray-500 flex items-center gap-2">
-                            <span className="w-16 text-[9px] uppercase text-gray-400">Phone:</span>
-                            <span className="text-gray-900">{selectedOrder.customerPhone || 'Not Provided'}</span>
+                            <span className="w-16 shrink-0 text-[9px] uppercase text-gray-400">Phone:</span>
+                            <span className="text-gray-900 break-all">{selectedOrder.customerPhone || 'Not Provided'}</span>
                           </p>
                           <p className="text-xs font-bold text-gray-500 flex items-center gap-2">
-                            <span className="w-16 text-[9px] uppercase text-gray-400">Gmail:</span>
-                            <span className="text-blue-600 underline font-black">{selectedOrder.customerEmail || 'Not Provided'}</span>
+                            <span className="w-16 shrink-0 text-[9px] uppercase text-gray-400">Gmail:</span>
+                            <span className="text-blue-600 underline font-black break-all">{selectedOrder.customerEmail || 'Not Provided'}</span>
                           </p>
                         </div>
                         <p className="text-[10px] font-bold text-gray-400 mt-4 uppercase tracking-widest">Shipping Address:</p>
@@ -1563,12 +1569,47 @@ const Admin: React.FC = () => {
                               </span>
                             </div>
                           </div>
-                          <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-                             <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest mb-1">Source Seller</p>
-                             <p className="text-xs font-black uppercase text-gray-900">{selectedOrder.sellerShopName || 'Official W-Lord Admin'}</p>
-                             <p className="text-[9px] font-bold text-gray-400 mt-1">SELLER UID: <span className="text-blue-600">{selectedOrder.sellerId || 'OFFICIAL_WAREHOUSE'}</span></p>
-                             <p className="text-[9px] font-bold text-gray-400 uppercase mt-1">Role: {selectedOrder.sellerId ? 'Third-Party Merchant' : 'Platform Owner'}</p>
-                          </div>
+                          {(() => {
+                            const sellerRes = resolveAttributedSeller(selectedOrder, sellers);
+                            if (sellerRes.seller) {
+                              const resolvedEmail = normalizeCustomerEmail(sellerRes.seller.email);
+                              return (
+                                <div className="bg-purple-50/70 p-4 rounded-xl border border-purple-200 space-y-1">
+                                  <p className="text-[10px] font-black uppercase text-purple-700 tracking-widest">Attributed Referral Seller</p>
+                                  <p className="text-xs font-black uppercase text-gray-900">
+                                    {getSellerDisplayName(sellerRes.seller)}{' '}
+                                    <span className="text-purple-700 font-bold">
+                                      ({sellerRes.seller.shopName || sellerRes.seller.showName || 'Shop'})
+                                    </span>
+                                  </p>
+                                  <p className="text-[10px] font-bold text-gray-600 break-all">
+                                    Email: <span className="text-gray-900">{resolvedEmail || 'Not Provided'}</span>
+                                  </p>
+                                  <p className="text-[9px] font-bold text-gray-500 font-mono">
+                                    SELLER ID: <span className="text-purple-700">#{sellerRes.seller.id}</span>
+                                  </p>
+                                </div>
+                              );
+                            }
+                            if (sellerRes.unmatchedSellerRef) {
+                              return (
+                                <div className="bg-amber-50 p-4 rounded-xl border border-amber-200 space-y-1">
+                                  <p className="text-[10px] font-black uppercase text-amber-800 tracking-widest">Source Seller (Unmatched)</p>
+                                  <p className="text-xs font-black text-gray-900 font-mono break-all">{sellerRes.unmatchedSellerRef}</p>
+                                  <p className="text-[10px] font-semibold text-amber-900">
+                                    Does not match a single active seller account. Verify before notifying any seller.
+                                  </p>
+                                </div>
+                              );
+                            }
+                            return (
+                              <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
+                                <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest mb-1">Source Seller</p>
+                                <p className="text-xs font-black uppercase text-gray-900">Official W-LORD MARKET</p>
+                                <p className="text-[9px] font-bold text-gray-400 uppercase mt-1">Role: Direct / Platform Order</p>
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -1708,6 +1749,22 @@ const Admin: React.FC = () => {
                       </div>
                     </div>
 
+                    {(() => {
+                      const sellerRes = resolveAttributedSeller(selectedOrder, sellers);
+                      return (
+                        <Suspense fallback={<div className="py-6 text-center text-xs text-gray-400">Loading manual Gmail composer...</div>}>
+                          <AdminManualGmailSection
+                            order={selectedOrder}
+                            orderEmailLogs={emailLogs.filter((l) => l.orderId === selectedOrder.id)}
+                            attributedSeller={sellerRes.seller}
+                            unmatchedSellerRef={sellerRes.unmatchedSellerRef}
+                            adminEmail={user?.email || ''}
+                            onToast={showToast}
+                          />
+                        </Suspense>
+                      );
+                    })()}
+
                     <Suspense fallback={<div className="py-6 text-center text-xs text-gray-400">Loading tracking panel...</div>}>
                       <AdminOrderTrackingSection
                         order={selectedOrder}
@@ -1719,8 +1776,8 @@ const Admin: React.FC = () => {
                       />
                     </Suspense>
                   </div>
-                  <div className="p-8 pt-0 flex gap-4">
-                     <button onClick={() => setSelectedOrder(null)} className="flex-grow bg-black text-white py-4 rounded-xl font-black text-xs uppercase tracking-widest shadow-xl hover:bg-blue-600 transition-all">Close</button>
+                  <div className="p-4 sm:p-8 pt-0 flex gap-4">
+                     <button onClick={() => setSelectedOrder(null)} className="flex-grow bg-black text-white py-3.5 sm:py-4 rounded-xl font-black text-xs uppercase tracking-widest shadow-xl hover:bg-blue-600 transition-all">Close</button>
                   </div>
                 </div>
               </div>
@@ -1894,6 +1951,17 @@ const Admin: React.FC = () => {
                           {/* Actions */}
                           <td className="px-6 md:px-8 py-5 text-right pr-6 md:pr-10">
                             <div className="flex flex-wrap justify-end gap-1.5">
+                              {/* Send Seller Welcome Email button */}
+                              <button
+                                type="button"
+                                onClick={() => setSellerForWelcomeEmail(s)}
+                                className="bg-purple-600 hover:bg-black text-white px-2.5 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-wider transition-all shadow-sm inline-flex items-center gap-1"
+                                title="Prepare and open a manual Gmail welcome email for this seller"
+                              >
+                                <Mail size={10} />
+                                <span>Send Seller Welcome Email</span>
+                              </button>
+
                               {/* Products button */}
                               <button
                                 type="button"
@@ -2301,6 +2369,15 @@ const Admin: React.FC = () => {
                     {/* Bottom Action Footer */}
                     <div className="p-6 md:p-8 pt-4 border-t border-gray-100 flex flex-wrap gap-2 justify-between items-center bg-gray-50 shrink-0">
                       <div className="flex flex-wrap gap-2">
+                        {/* Send Seller Welcome Email */}
+                        <button
+                          type="button"
+                          onClick={() => setSellerForWelcomeEmail(selectedSeller)}
+                          className="bg-purple-600 hover:bg-black text-white px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 shadow-sm"
+                        >
+                          <Mail size={13} /> Send Seller Welcome Email
+                        </button>
+
                         {/* Reset Password */}
                         <button
                           type="button"
@@ -3360,6 +3437,19 @@ const Admin: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Manual Gmail Seller Welcome Email Modal */}
+      {sellerForWelcomeEmail && (
+        <Suspense fallback={null}>
+          <AdminSellerWelcomeModal
+            seller={sellerForWelcomeEmail}
+            adminEmail={user?.email || ''}
+            allEmailLogs={emailLogs}
+            onClose={() => setSellerForWelcomeEmail(null)}
+            onToast={showToast}
+          />
+        </Suspense>
       )}
 
       {/* Delete Seller Account Confirmation Modal */}

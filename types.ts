@@ -459,11 +459,34 @@ export interface OrderTrackingSnapshot {
   }[];
 }
 
-export type EmailLogStatus = 'sent' | 'failed' | 'not_configured' | 'skipped_duplicate';
+export type CustomerManualGmailType =
+  | 'order_received'
+  | 'payment_request'
+  | 'payment_received'
+  | 'order_processing'
+  | 'order_shipped'
+  | 'order_completed';
+
+export type SellerManualGmailType = 'seller_welcome' | 'seller_new_order';
+
+export type ManualGmailType = CustomerManualGmailType | SellerManualGmailType;
+
+export type ManualGmailRecipientRole = 'customer' | 'seller';
+
+export type ManualGmailStatus = 'prepared' | 'gmail_opened' | 'admin_confirmed_sent';
+
+export type ManualGmailOpenChannel = 'gmail' | 'mailto';
+
+export type EmailLogStatus =
+  | 'sent'
+  | 'failed'
+  | 'not_configured'
+  | 'skipped_duplicate'
+  | ManualGmailStatus;
 
 export interface EmailLogRecord {
   id: string;
-  kind: 'order_event' | 'abandoned_cart' | 'test';
+  kind: 'order_event' | 'abandoned_cart' | 'test' | 'manual_gmail';
   orderId?: string;
   orderConfirmationNumber?: string;
   cartId?: string;
@@ -479,6 +502,39 @@ export interface EmailLogRecord {
   createdAt: string;
   updatedAt: string;
   payloadSnapshot?: Record<string, any> | null;
+  // Manual Gmail communication metadata (only set when kind === 'manual_gmail')
+  recipientRole?: ManualGmailRecipientRole;
+  sellerId?: string;
+  sellerName?: string;
+  sellerEmail?: string;
+  emailTypeLabel?: string;
+  bodyPreview?: string;
+  preparedAt?: string;
+  preparedBy?: string;
+  gmailOpened?: boolean;
+  gmailOpenedAt?: string | null;
+  gmailOpenedVia?: ManualGmailOpenChannel | null;
+  confirmedSentAt?: string | null;
+  confirmedSentBy?: string | null;
+}
+
+export interface ManualGmailLogRecord extends EmailLogRecord {
+  kind: 'manual_gmail';
+  event: ManualGmailType;
+  status: ManualGmailStatus;
+  recipientRole: ManualGmailRecipientRole;
+  orderId?: string;
+  sellerId?: string;
+  sellerName?: string;
+  sellerEmail?: string;
+  emailTypeLabel: string;
+  preparedAt: string;
+  preparedBy: string;
+  gmailOpened: boolean;
+  gmailOpenedAt: string | null;
+  gmailOpenedVia: ManualGmailOpenChannel | null;
+  confirmedSentAt: string | null;
+  confirmedSentBy: string | null;
 }
 
 export interface CartSnapshotItem {
