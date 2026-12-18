@@ -140,6 +140,8 @@ export interface EvaluatedEmailConfig {
   isSandboxSender: boolean;
   replyTo: string;
   replyToInvalid: boolean;
+  adminEmail: string;
+  adminEmailInvalid: boolean;
   configured: boolean;
   configStatus: 'ok' | 'not_configured' | 'failed';
   configHttpStatus: number;
@@ -147,8 +149,9 @@ export interface EvaluatedEmailConfig {
 }
 
 export const evaluateEmailConfig = (
-  env: { apiKey?: string; from?: string; replyTo?: string },
-  defaultReplyTo: string
+  env: { apiKey?: string; from?: string; replyTo?: string; adminEmail?: string },
+  defaultReplyTo: string,
+  defaultAdminEmail: string = defaultReplyTo
 ): EvaluatedEmailConfig => {
   const apiKey = String(env.apiKey || '').trim();
   const apiKeyConfigured = apiKey.length > 0;
@@ -174,6 +177,13 @@ export const evaluateEmailConfig = (
   );
   const replyToInvalid = Boolean(rawReplyTo && !replyToValid);
   const replyTo = replyToValid ? rawReplyTo.toLowerCase() : defaultReplyTo;
+
+  const rawAdminEmail = String(env.adminEmail || '').trim();
+  const adminEmailValid = Boolean(
+    rawAdminEmail && !HEADER_UNSAFE_REGEX.test(rawAdminEmail) && STRICT_EMAIL_REGEX.test(rawAdminEmail.toLowerCase())
+  );
+  const adminEmailInvalid = Boolean(rawAdminEmail && !adminEmailValid);
+  const adminEmail = adminEmailValid ? rawAdminEmail.toLowerCase() : defaultAdminEmail;
 
   const configured = apiKeyValid && fromValid;
   let configStatus: 'ok' | 'not_configured' | 'failed' = 'ok';
@@ -220,6 +230,8 @@ export const evaluateEmailConfig = (
     isSandboxSender,
     replyTo,
     replyToInvalid,
+    adminEmail,
+    adminEmailInvalid,
     configured,
     configStatus,
     configHttpStatus,

@@ -19,9 +19,19 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_VERCEL = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
+
+const resolveProjectFile = (...segments: string[]): string => {
+  const candidates = [
+    path.join(__dirname, ...segments),
+    path.resolve(__dirname, '..', ...segments),
+    path.join(process.cwd(), ...segments)
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate)) || candidates[0];
+};
 
 // Load Firebase client config (public web config, zero IAM credentials required)
-const firebaseConfigPath = path.join(__dirname, 'firebase-applet-config.json');
+const firebaseConfigPath = resolveProjectFile('firebase-applet-config.json');
 const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as {
   projectId: string;
   apiKey: string;
@@ -269,15 +279,24 @@ const sanitizeHttpUrl = (raw: unknown): string | null => {
   }
 };
 
+const SAFE_HOST_REGEX = /^[a-z0-9.-]+(?::\d{1,5})?$/i;
+
 const getBaseAppUrl = (req: Request): string => {
   const envUrl = sanitizeHttpUrl(process.env.APP_URL);
   if (envUrl) return envUrl.replace(/\/$/, '');
-  const proto = (typeof req.headers['x-forwarded-proto'] === 'string'
-    ? req.headers['x-forwarded-proto'].split(',')[0].trim()
-    : req.protocol) || 'https';
-  const host = (typeof req.headers['x-forwarded-host'] === 'string'
+  const vercelHost =
+    String(process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || '').trim();
+  if (vercelHost && SAFE_HOST_REGEX.test(vercelHost)) {
+    return `https://${vercelHost}`.replace(/\/$/, '');
+  }
+  const rawProto = (typeof req.headers['x-forwarded-proto'] === 'string'
+    ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
+    : String(req.protocol || '').toLowerCase());
+  const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
+  const rawHost = (typeof req.headers['x-forwarded-host'] === 'string'
     ? req.headers['x-forwarded-host'].split(',')[0].trim()
-    : req.headers.host) || `localhost:${PORT}`;
+    : String(req.headers.host || '').trim());
+  const host = SAFE_HOST_REGEX.test(rawHost) ? rawHost : `localhost:${PORT}`;
   return `${proto}://${host}`.replace(/\/$/, '');
 };
 
@@ -286,8 +305,10 @@ const getEmailConfig = () =>
     {
       apiKey: process.env.RESEND_API_KEY,
       from: process.env.EMAIL_FROM,
-      replyTo: process.env.EMAIL_REPLY_TO
+      replyTo: process.env.EMAIL_REPLY_TO,
+      adminEmail: process.env.ADMIN_EMAIL
     },
+    SUPPORT_EMAIL,
     SUPPORT_EMAIL
   );
 
@@ -800,6 +821,102 @@ const renderOrderEmail = (
   };
 };
 
+const renderAdminNewOrderEmail = (
+  order: OrderEmailPayload,
+  baseUrl: string
+): { subject: string; html: string; text: string } => {
+  const displayOrderId = order.orderConfirmationNumber || order.orderId;
+  const adminLink = `${baseUrl}/#/admin`;
+  const items = Array.isArray(order.products) ? order.products : [];
+  const itemsRowsHtml = items
+    .slice(0, 30)
+    .map(
+      (item) => `<tr>
+      <td style="padding:8px;border-bottom:1px solid #f3f4f6;font-size:13px;color:#111827;">
+        <strong>${escapeHtml(item.name)}</strong>${
+          item.size || item.color
+            ? `<div style="font-size:11px;color:#6b7280;">${escapeHtml(
+                [item.size ? `Size: ${item.size}` : '', item.color ? `Color: ${item.color}` : '']
+                  .filter(Boolean)
+                  .join(' · ')
+              )}</div>`
+            : ''
+        }
+      </td>
+      <td align="center" style="padding:8px;border-bottom:1px solid #f3f4f6;font-size:13px;color:#374151;">${escapeHtml(
+        item.quantity
+      )}</td>
+      <td align="right" style="padding:8px;border-bottom:1px solid #f3f4f6;font-size:13px;font-weight:600;color:#111827;">${formatUsd(
+        Number(item.price || 0) * Number(item.quantity || 1)
+      )}</td>
+    </tr>`
+    )
+    .join('');
+
+  const bodyHtml = `
+    <div style="display:inline-block;background-color:#059669;color:#ffffff;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1px;padding:5px 12px;border-radius:999px;margin-bottom:14px;">New Order Alert</div>
+    <h1 style="margin:0 0 10px 0;font-size:22px;line-height:1.3;color:#111827;">New Order Received</h1>
+    <p style="margin:0 0 16px 0;font-size:14px;line-height:1.6;color:#374151;">A customer just placed a new order on ${BRAND_NAME}. Review the order in the Admin Panel to send payment instructions and begin fulfillment.</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f9fafb;border:1px solid #e5e7eb;border-radius:12px;padding:14px;margin:16px 0;font-size:13px;">
+      <tr><td style="padding:4px 8px;color:#6b7280;">Order ID</td><td align="right" style="padding:4px 8px;font-weight:700;font-family:monospace;">${escapeHtml(displayOrderId)}</td></tr>
+      ${order.orderId && order.orderId !== displayOrderId ? `<tr><td style="padding:4px 8px;color:#6b7280;">Record ID</td><td align="right" style="padding:4px 8px;font-family:monospace;">${escapeHtml(order.orderId)}</td></tr>` : ''}
+      <tr><td style="padding:4px 8px;color:#6b7280;">Customer</td><td align="right" style="padding:4px 8px;font-weight:700;">${escapeHtml(order.customerName || 'Customer')}</td></tr>
+      <tr><td style="padding:4px 8px;color:#6b7280;">Customer Email</td><td align="right" style="padding:4px 8px;">${escapeHtml(order.customerEmail)}</td></tr>
+      ${order.destination ? `<tr><td style="padding:4px 8px;color:#6b7280;">Destination</td><td align="right" style="padding:4px 8px;">${escapeHtml(order.destination)}</td></tr>` : ''}
+      <tr><td style="padding:4px 8px;color:#6b7280;">Status</td><td align="right" style="padding:4px 8px;font-weight:700;">${escapeHtml(order.status)}</td></tr>
+      <tr><td style="padding:4px 8px;color:#6b7280;">Payment Status</td><td align="right" style="padding:4px 8px;font-weight:700;">${escapeHtml(order.paymentStatus || 'Pending')}</td></tr>
+      <tr><td style="padding:4px 8px;color:#6b7280;">Order Total</td><td align="right" style="padding:4px 8px;font-weight:800;font-size:15px;">${formatUsd(order.amount)}</td></tr>
+    </table>
+    ${
+      items.length > 0
+        ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:16px 0;">
+            <thead>
+              <tr style="background-color:#f3f4f6;">
+                <th align="left" style="padding:8px;font-size:11px;text-transform:uppercase;color:#6b7280;">Item</th>
+                <th align="center" style="padding:8px;font-size:11px;text-transform:uppercase;color:#6b7280;">Qty</th>
+                <th align="right" style="padding:8px;font-size:11px;text-transform:uppercase;color:#6b7280;">Subtotal</th>
+              </tr>
+            </thead>
+            <tbody>${itemsRowsHtml}</tbody>
+          </table>`
+        : ''
+    }
+    <div style="text-align:center;margin:24px 0 8px 0;">
+      <a href="${escapeHtml(adminLink)}" style="display:inline-block;background-color:#111827;color:#febd69;font-weight:700;font-size:14px;text-decoration:none;padding:12px 26px;border-radius:999px;">Open Admin Panel</a>
+    </div>
+  `;
+
+  const subject = `New Order ${displayOrderId} (${formatUsd(order.amount)}) | ${BRAND_NAME}`;
+  const text = [
+    `${BRAND_NAME} — New Order Received`,
+    '',
+    `Order ID: ${displayOrderId}`,
+    order.orderId && order.orderId !== displayOrderId ? `Record ID: ${order.orderId}` : '',
+    `Customer: ${order.customerName || 'Customer'}`,
+    `Customer Email: ${order.customerEmail}`,
+    order.destination ? `Destination: ${order.destination}` : '',
+    `Status: ${order.status}`,
+    `Payment Status: ${order.paymentStatus || 'Pending'}`,
+    '',
+    ...items.map((i) => `- ${i.name} x${i.quantity}: ${formatUsd(Number(i.price || 0) * Number(i.quantity || 1))}`),
+    '',
+    `Total: ${formatUsd(order.amount)}`,
+    `Admin Panel: ${adminLink}`
+  ]
+    .filter((line) => line !== undefined)
+    .join('\n');
+
+  return {
+    subject,
+    html: wrapEmailHtml(
+      subject,
+      bodyHtml,
+      `Automated store owner alert for ${BRAND_NAME} order ${escapeHtml(displayOrderId)}.`
+    ),
+    text
+  };
+};
+
 const renderAbandonedCartEmail = (
   payload: {
     customerName?: string;
@@ -923,7 +1040,7 @@ interface FeedProduct {
   datePosted?: string;
 }
 
-const staticCatalogPath = path.join(__dirname, 'data', 'static-catalog.json');
+const staticCatalogPath = resolveProjectFile('data', 'static-catalog.json');
 let cachedStaticCatalog: FeedProduct[] | null = null;
 const loadStaticCatalog = (): FeedProduct[] => {
   if (cachedStaticCatalog !== null) return cachedStaticCatalog;
@@ -1077,11 +1194,13 @@ const mapGoogleProductCategory = (rawCat: string): string => {
   return 'Apparel & Accessories > Clothing > Activewear';
 };
 
-async function startServer() {
+export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(compression({ threshold: 1024 }));
+  if (!IS_VERCEL) {
+    app.use(compression({ threshold: 1024 }));
+  }
   app.use(express.json({ limit: '512kb' }));
 
   // Cached public catalog snapshot (avoids 3MB+ Firestore WebChannel decode on every storefront page load)
@@ -1700,6 +1819,8 @@ async function startServer() {
       isSandboxSender: cfg.isSandboxSender,
       replyTo: cfg.replyTo,
       replyToInvalid: cfg.replyToInvalid,
+      adminEmail: cfg.adminEmail,
+      adminEmailInvalid: cfg.adminEmailInvalid,
       configError: cfg.configError,
       domainVerification
     });
@@ -1725,16 +1846,33 @@ async function startServer() {
           return;
         }
 
+        const cfg = getEmailConfig();
         const candidateKeys = Array.from(new Set([orderId, confirmationKey].filter(Boolean)));
+        let customerAlreadySent = false;
+        let adminAlreadySent = false;
         for (const key of candidateKeys) {
-          if (sentOrderReceivedCache.has(`${key}:${customerEmail}`)) {
-            res.json({
+          if (sentOrderReceivedCache.has(`customer:${key}:${customerEmail}`)) {
+            customerAlreadySent = true;
+          }
+          if (sentOrderReceivedCache.has(`admin:${key}:${cfg.adminEmail}`)) {
+            adminAlreadySent = true;
+          }
+        }
+        if (customerAlreadySent && adminAlreadySent) {
+          res.json({
+            sent: false,
+            status: 'skipped_duplicate',
+            error: 'Order received email already sent.',
+            adminNotification: {
+              to: cfg.adminEmail,
               sent: false,
               status: 'skipped_duplicate',
-              error: 'Order received email already sent.'
-            });
-            return;
-          }
+              provider: 'resend',
+              providerMessageId: null,
+              error: 'Admin new-order alert already sent.'
+            }
+          });
+          return;
         }
 
         let orderData: Record<string, any> | null = null;
@@ -1788,12 +1926,25 @@ async function startServer() {
         }
 
         const resolvedOrderId = String(orderData.orderId || rawOrderId || orderId);
-        const canonicalDedupeKey = `${normalizeOrderKey(resolvedOrderId)}:${customerEmail}`;
-        if (sentOrderReceivedCache.has(canonicalDedupeKey)) {
+        const normalizedResolvedId = normalizeOrderKey(resolvedOrderId);
+        const canonicalCustomerKey = `customer:${normalizedResolvedId}:${customerEmail}`;
+        const canonicalAdminKey = `admin:${normalizedResolvedId}:${cfg.adminEmail}`;
+        if (sentOrderReceivedCache.has(canonicalCustomerKey)) customerAlreadySent = true;
+        if (sentOrderReceivedCache.has(canonicalAdminKey)) adminAlreadySent = true;
+
+        if (customerAlreadySent && adminAlreadySent) {
           res.json({
             sent: false,
             status: 'skipped_duplicate',
-            error: 'Order received email already sent.'
+            error: 'Order received email already sent.',
+            adminNotification: {
+              to: cfg.adminEmail,
+              sent: false,
+              status: 'skipped_duplicate',
+              provider: 'resend',
+              providerMessageId: null,
+              error: 'Admin new-order alert already sent.'
+            }
           });
           return;
         }
@@ -1808,46 +1959,130 @@ async function startServer() {
           return;
         }
 
-        const rendered = renderOrderEmail(
-          'order_received',
-          {
-            orderId: resolvedOrderId,
-            orderConfirmationNumber: String(orderData.orderConfirmationNumber || ''),
-            customerName: String(
-              orderData.customerFirstName || req.body?.customerName || 'Valued Customer'
-            ).slice(0, 100),
-            customerEmail,
-            orderDate: String(orderData.orderDate || new Date().toISOString()),
-            status: String(orderData.status || 'Order Received'),
-            paymentStatus: String(orderData.paymentStatus || 'Pending'),
-            subtotal: typeof orderData.subtotal === 'number' ? orderData.subtotal : undefined,
-            couponCode: orderData.couponCode || '',
-            couponDiscount: typeof orderData.couponDiscount === 'number' ? orderData.couponDiscount : 0,
-            shippingAmount:
-              typeof orderData.shippingAmount === 'number' ? orderData.shippingAmount : undefined,
-            amount: Number(orderData.amount || 0),
-            products: Array.isArray(orderData.products) ? orderData.products : [],
-            destination: String(orderData.shippingDestination || '')
-          },
-          getBaseAppUrl(req)
-        );
+        if (!cfg.configured) {
+          const configFailure = {
+            sent: false,
+            status: cfg.configStatus === 'not_configured' ? 'not_configured' : 'failed',
+            provider: 'resend' as const,
+            providerMessageId: null,
+            error:
+              cfg.configError ||
+              'Email provider is not configured. Set RESEND_API_KEY and EMAIL_FROM in your server environment variables.'
+          };
+          res.status(cfg.configHttpStatus).json({
+            ...configFailure,
+            adminNotification: { to: cfg.adminEmail, ...configFailure }
+          });
+          return;
+        }
 
-        const result = await sendViaResend(
+        const baseUrl = getBaseAppUrl(req);
+        const orderPayload: OrderEmailPayload = {
+          orderId: resolvedOrderId,
+          orderConfirmationNumber: String(orderData.orderConfirmationNumber || ''),
+          customerName: String(
+            orderData.customerFirstName || req.body?.customerName || 'Valued Customer'
+          ).slice(0, 100),
           customerEmail,
-          rendered.subject,
-          rendered.html,
-          rendered.text,
-          `order-received-${resolvedOrderId}`
-        );
+          orderDate: String(orderData.orderDate || new Date().toISOString()),
+          status: String(orderData.status || 'Order Received'),
+          paymentStatus: String(orderData.paymentStatus || 'Pending'),
+          subtotal: typeof orderData.subtotal === 'number' ? orderData.subtotal : undefined,
+          couponCode: orderData.couponCode || '',
+          couponDiscount: typeof orderData.couponDiscount === 'number' ? orderData.couponDiscount : 0,
+          shippingAmount:
+            typeof orderData.shippingAmount === 'number' ? orderData.shippingAmount : undefined,
+          amount: Number(orderData.amount || 0),
+          products: Array.isArray(orderData.products) ? orderData.products : [],
+          destination: String(orderData.shippingDestination || '')
+        };
 
-        if (result.sent) {
-          const sentAt = Date.now();
-          sentOrderReceivedCache.set(canonicalDedupeKey, sentAt);
-          for (const key of candidateKeys) {
-            sentOrderReceivedCache.set(`${key}:${customerEmail}`, sentAt);
+        const rendered = renderOrderEmail('order_received', orderPayload, baseUrl);
+        let customerResult: SendEmailResult | null = null;
+        if (!customerAlreadySent) {
+          customerResult = await sendViaResend(
+            customerEmail,
+            rendered.subject,
+            rendered.html,
+            rendered.text,
+            `order-received-${resolvedOrderId}`
+          );
+          if (customerResult.sent) {
+            const sentAt = Date.now();
+            sentOrderReceivedCache.set(canonicalCustomerKey, sentAt);
+            for (const key of candidateKeys) {
+              sentOrderReceivedCache.set(`customer:${key}:${customerEmail}`, sentAt);
+            }
           }
         }
-        res.status(result.httpStatus).json({ ...toPublicSendResponse(result), subject: rendered.subject });
+
+        // Send store-owner new order alert to ADMIN_EMAIL (defaults to worldmarketsupport@gmail.com)
+        const adminRendered = renderAdminNewOrderEmail(orderPayload, baseUrl);
+        let adminNotification: Record<string, unknown>;
+        if (adminAlreadySent) {
+          adminNotification = {
+            to: cfg.adminEmail,
+            sent: false,
+            status: 'skipped_duplicate',
+            provider: 'resend',
+            providerMessageId: null,
+            error: 'Admin new-order alert already sent.',
+            subject: adminRendered.subject
+          };
+        } else {
+          let adminResult = await sendViaResend(
+            cfg.adminEmail,
+            adminRendered.subject,
+            adminRendered.html,
+            adminRendered.text,
+            `admin-new-order-${resolvedOrderId}`
+          );
+          if (!adminResult.sent && adminResult.httpStatus === 429) {
+            await new Promise((resolve) => setTimeout(resolve, 650));
+            adminResult = await sendViaResend(
+              cfg.adminEmail,
+              adminRendered.subject,
+              adminRendered.html,
+              adminRendered.text,
+              `admin-new-order-${resolvedOrderId}`
+            );
+          }
+          if (adminResult.sent) {
+            const sentAt = Date.now();
+            sentOrderReceivedCache.set(canonicalAdminKey, sentAt);
+            for (const key of candidateKeys) {
+              sentOrderReceivedCache.set(`admin:${key}:${cfg.adminEmail}`, sentAt);
+            }
+          } else {
+            console.warn(
+              `Admin new-order email failed for order ${resolvedOrderId}: HTTP ${adminResult.httpStatus} (${adminResult.error || 'unknown error'})`
+            );
+          }
+          adminNotification = {
+            to: cfg.adminEmail,
+            ...toPublicSendResponse(adminResult),
+            subject: adminRendered.subject
+          };
+        }
+
+        if (!customerResult) {
+          res.status(200).json({
+            sent: false,
+            status: 'skipped_duplicate',
+            provider: 'resend',
+            providerMessageId: null,
+            error: 'Order received email already sent.',
+            subject: rendered.subject,
+            adminNotification
+          });
+          return;
+        }
+
+        res.status(customerResult.httpStatus).json({
+          ...toPublicSendResponse(customerResult),
+          subject: rendered.subject,
+          adminNotification
+        });
       } catch (err: any) {
         console.error('Order received email error:', err?.message || err);
         res.status(500).json({ sent: false, status: 'failed', error: 'Failed to process email request.' });
@@ -1940,10 +2175,12 @@ async function startServer() {
     }
   });
 
-  // 7. Admin Test Email
+  // 7. Admin Test Email (strictly limited to signed-in admin or configured ADMIN_EMAIL)
   app.post('/api/email/test', requireVerifiedAdmin, adminEmailLimiter, async (req: AuthenticatedRequest, res) => {
     try {
-      const to = req.authUser?.email || '';
+      const cfg = getEmailConfig();
+      const target = req.body?.target === 'admin' ? 'admin' : 'self';
+      const to = target === 'admin' ? cfg.adminEmail : req.authUser?.email || '';
       if (!EMAIL_REGEX.test(to)) {
         res.status(400).json({ sent: false, status: 'failed', error: 'Admin email not found.' });
         return;
@@ -2031,16 +2268,34 @@ async function startServer() {
     next(err);
   });
 
+  return app;
+}
+
+export const app = createApiApp();
+export default app;
+
+const isDirectExecution = (() => {
+  try {
+    const entry = process.argv[1];
+    if (!entry) return false;
+    return fs.realpathSync(path.resolve(entry)) === fs.realpathSync(__filename);
+  } catch {
+    return false;
+  }
+})();
+
+async function startServer() {
   // Mount Vite dev middleware in development or serve built dist/ in production
   if (!IS_PROD) {
-    const { createServer: createViteServer } = await import('vite');
+    const vitePkg = 'vite';
+    const { createServer: createViteServer } = await import(vitePkg);
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
       appType: 'spa'
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.join(__dirname, 'dist');
+    const distDir = resolveProjectFile('dist');
     app.use(
       express.static(distDir, {
         index: false,
@@ -2066,7 +2321,9 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (!IS_VERCEL && isDirectExecution) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

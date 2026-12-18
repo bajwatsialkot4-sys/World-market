@@ -205,6 +205,7 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
             <ul className="list-disc pl-5 font-mono text-[11px] space-y-0.5 pt-1">
               <li>RESEND_API_KEY (from resend.com/api-keys)</li>
               <li>EMAIL_FROM (verified custom domain, e.g. W-LORD MARKET &lt;orders@yourdomain.com&gt; — not Gmail)</li>
+              <li>ADMIN_EMAIL (optional — new order alerts default to {serviceStatus.adminEmail || 'worldmarketsupport@gmail.com'})</li>
               <li>EMAIL_REPLY_TO (optional — defaults to {serviceStatus.replyTo})</li>
               <li>APP_URL (your live storefront URL for tracking links)</li>
             </ul>
@@ -249,7 +250,8 @@ const AdminEmailLogsPanel: React.FC<AdminEmailLogsPanelProps> = ({
               {serviceStatus.domainVerification === 'verified' ? ' — Domain Verified' : ''}
             </p>
             <p className="text-emerald-800">
-              Sender domain: <strong className="font-mono">{serviceStatus.fromDomain || 'configured'}</strong> • Reply-To:{' '}
+              Sender domain: <strong className="font-mono">{serviceStatus.fromDomain || 'configured'}</strong> • Admin alerts:{' '}
+              <strong className="font-mono">{serviceStatus.adminEmail || 'worldmarketsupport@gmail.com'}</strong> • Reply-To:{' '}
               <strong className="font-mono">{serviceStatus.replyTo}</strong>. Emails are marked sent only after Resend confirms delivery with a message ID.
             </p>
             {serviceStatus.domainVerification === 'unknown' && (

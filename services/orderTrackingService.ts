@@ -41,6 +41,8 @@ export interface EmailServiceStatus {
   isSandboxSender: boolean;
   replyTo: string;
   replyToInvalid: boolean;
+  adminEmail?: string;
+  adminEmailInvalid?: boolean;
   configError: string | null;
   domainVerification: DomainVerificationStatus;
 }
