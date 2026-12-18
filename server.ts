@@ -1,23 +1,30 @@
-import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import compression from 'compression';
-import type { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, getDoc, collection, getDocs } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, collection, getDocs } from 'firebase/firestore/lite';
+import type { Firestore } from 'firebase/firestore/lite';
 import {
   evaluateEmailConfig,
   formatResendError
 } from './utils/emailConfig.ts';
 import type { DomainVerificationStatus } from './utils/emailConfig.ts';
 
-const __filename = fileURLToPath(import.meta.url);
+const __filename = (() => {
+  try {
+    return typeof import.meta?.url === 'string' && import.meta.url
+      ? fileURLToPath(import.meta.url)
+      : path.join(process.cwd(), 'server.ts');
+  } catch {
+    return path.join(process.cwd(), 'server.ts');
+  }
+})();
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT || 3000);
+const getPort = (): number => Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 const IS_VERCEL = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
 
@@ -25,14 +32,13 @@ const resolveProjectFile = (...segments: string[]): string => {
   const candidates = [
     path.join(__dirname, ...segments),
     path.resolve(__dirname, '..', ...segments),
+    path.resolve(__dirname, '..', '..', ...segments),
     path.join(process.cwd(), ...segments)
   ];
   return candidates.find((candidate) => fs.existsSync(candidate)) || candidates[0];
 };
 
-// Load Firebase client config (public web config, zero IAM credentials required)
-const firebaseConfigPath = resolveProjectFile('firebase-applet-config.json');
-const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as {
+interface FirebaseWebConfig {
   projectId: string;
   apiKey: string;
   authDomain: string;
@@ -40,13 +46,50 @@ const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) a
   appId?: string;
   storageBucket?: string;
   messagingSenderId?: string;
+}
+
+// Lazily load Firebase public web config (zero IAM credentials required) so cold starts never crash /api/health
+let cachedFirebaseConfig: FirebaseWebConfig | null = null;
+let cachedDb: Firestore | null = null;
+
+const getFirebaseConfig = (): FirebaseWebConfig => {
+  if (cachedFirebaseConfig) return cachedFirebaseConfig;
+  const firebaseConfigPath = resolveProjectFile('firebase-applet-config.json');
+  if (fs.existsSync(firebaseConfigPath)) {
+    cachedFirebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as FirebaseWebConfig;
+    return cachedFirebaseConfig;
+  }
+  const embedded = (globalThis as Record<string, unknown>).__WLORD_FIREBASE_WEB_CONFIG__ as
+    | FirebaseWebConfig
+    | null
+    | undefined;
+  if (embedded && typeof embedded.projectId === 'string' && embedded.projectId) {
+    cachedFirebaseConfig = embedded;
+    return cachedFirebaseConfig;
+  }
+  const err = new Error('Firebase web config (firebase-applet-config.json) was not found.') as NodeJS.ErrnoException;
+  err.code = 'FIREBASE_CONFIG_MISSING';
+  throw err;
 };
 
-const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
-const db =
-  firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
-    ? getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId)
-    : getFirestore(firebaseApp);
+const hasFirebaseConfig = (): boolean => {
+  try {
+    return Boolean(getFirebaseConfig().projectId);
+  } catch {
+    return false;
+  }
+};
+
+const getDb = (): Firestore => {
+  if (cachedDb) return cachedDb;
+  const cfg = getFirebaseConfig();
+  const firebaseApp = getApps().length ? getApp() : initializeApp(cfg);
+  cachedDb =
+    cfg.firestoreDatabaseId && cfg.firestoreDatabaseId !== '(default)'
+      ? getFirestore(firebaseApp, cfg.firestoreDatabaseId)
+      : getFirestore(firebaseApp);
+  return cachedDb;
+};
 
 // Brand & Support constants
 const BRAND_NAME = 'W-LORD MARKET';
@@ -129,7 +172,7 @@ const verifyFirebaseIdToken = async (token: string): Promise<VerifiedTokenPayloa
   if (header.alg !== 'RS256' || !header.kid) {
     throw new Error('Unsupported token algorithm.');
   }
-  const projectId = firebaseConfig.projectId;
+  const projectId = getFirebaseConfig().projectId;
   const expectedIssuer = `https://securetoken.google.com/${projectId}`;
   const nowSec = Math.floor(Date.now() / 1000);
 
@@ -296,7 +339,7 @@ const getBaseAppUrl = (req: Request): string => {
   const rawHost = (typeof req.headers['x-forwarded-host'] === 'string'
     ? req.headers['x-forwarded-host'].split(',')[0].trim()
     : String(req.headers.host || '').trim());
-  const host = SAFE_HOST_REGEX.test(rawHost) ? rawHost : `localhost:${PORT}`;
+  const host = SAFE_HOST_REGEX.test(rawHost) ? rawHost : `localhost:${getPort()}`;
   return `${proto}://${host}`.replace(/\/$/, '');
 };
 
@@ -1074,7 +1117,7 @@ const getCatalogForFeeds = async (): Promise<FeedProduct[]> => {
   }
 
   try {
-    const snap = await getDocs(collection(db, 'products'));
+    const snap = await getDocs(collection(getDb(), 'products'));
     snap.forEach((docSnap) => {
       const d = docSnap.data();
       const mainImg =
@@ -1162,7 +1205,7 @@ const getPublicCatalogJson = async (): Promise<string> => {
   if (publicCatalogInFlight) return publicCatalogInFlight;
 
   publicCatalogInFlight = (async () => {
-    const snap = await getDocs(collection(db, 'products'));
+    const snap = await getDocs(collection(getDb(), 'products'));
     const products = snap.docs.map((docSnap) => ({
       id: docSnap.id,
       ...(serializeFirestoreValue(docSnap.data()) as Record<string, any>)
@@ -1194,12 +1237,14 @@ const mapGoogleProductCategory = (rawCat: string): string => {
   return 'Apparel & Accessories > Clothing > Activewear';
 };
 
-export function createApiApp(): express.Express {
+export function createApiApp(extraMiddleware?: RequestHandler[]): express.Express {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  if (!IS_VERCEL) {
-    app.use(compression({ threshold: 1024 }));
+  if (Array.isArray(extraMiddleware)) {
+    for (const mw of extraMiddleware) {
+      app.use(mw);
+    }
   }
   app.use(express.json({ limit: '512kb' }));
 
@@ -1405,9 +1450,17 @@ export function createApiApp(): express.Express {
   const adminEmailLimiter = createRateLimiter('admin_email', 60, 60 * 1000);
   const reviewVerifyLimiter = createRateLimiter('review_verify', 15, 60 * 1000);
 
-  // Health check
+  // Health check (zero secrets; verifies runtime, Node version, and bundled config availability)
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    const emailCfg = getEmailConfig();
+    res.json({
+      ok: true,
+      runtime: IS_VERCEL ? 'vercel' : 'node',
+      node: process.version,
+      firebaseConfigFound: hasFirebaseConfig(),
+      staticCatalogFound: fs.existsSync(staticCatalogPath),
+      emailConfigured: emailCfg.configured
+    });
   });
 
   // 1. Order Tracking Lookup (requires BOTH Order ID/Confirmation Number AND matching email)
@@ -1427,7 +1480,7 @@ export function createApiApp(): express.Express {
       }
 
       const lookupHash = sha256Hex(`${orderKey}|${email}`);
-      const snap = await getDoc(doc(db, 'orderTracking', lookupHash));
+      const snap = await getDoc(doc(getDb(), 'orderTracking', lookupHash));
 
       if (!snap.exists()) {
         res.status(404).json({
@@ -1501,7 +1554,7 @@ export function createApiApp(): express.Express {
 
       // Primary lookup via hash-keyed orderTracking snapshot
       const lookupHash = sha256Hex(`${orderKey}|${email}`);
-      const snap = await getDoc(doc(db, 'orderTracking', lookupHash));
+      const snap = await getDoc(doc(getDb(), 'orderTracking', lookupHash));
       if (snap.exists()) {
         orderData = snap.data() as Record<string, any>;
       }
@@ -1509,7 +1562,7 @@ export function createApiApp(): express.Express {
       // Fallback lookup for legacy orders in sales/{rawOrderId} requiring exact email match
       if (!orderData && /^[a-zA-Z0-9_-]{1,128}$/.test(rawOrderId)) {
         try {
-          const saleSnap = await getDoc(doc(db, 'sales', rawOrderId));
+          const saleSnap = await getDoc(doc(getDb(), 'sales', rawOrderId));
           if (saleSnap.exists()) {
             const sale = saleSnap.data() as Record<string, any>;
             if (normalizeEmail(String(sale.customerEmail || '')) === email) {
@@ -1603,7 +1656,7 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      const couponSnap = await getDoc(doc(db, 'coupons', code));
+      const couponSnap = await getDoc(doc(getDb(), 'coupons', code));
       if (!couponSnap.exists()) {
         res.status(404).json({ valid: false, error: 'Coupon code not found.' });
         return;
@@ -1647,7 +1700,7 @@ export function createApiApp(): express.Express {
       if ((firstOrderOnly || (perCustomerLimit !== null && perCustomerLimit > 0)) && EMAIL_REGEX.test(customerEmail)) {
         const emailHash = sha256Hex(customerEmail);
         if (perCustomerLimit !== null && perCustomerLimit > 0) {
-          const usageSnap = await getDoc(doc(db, 'couponUsage', `${code}_${emailHash}`));
+          const usageSnap = await getDoc(doc(getDb(), 'couponUsage', `${code}_${emailHash}`));
           const currentUses = usageSnap.exists() ? Number(usageSnap.data().count || 0) : 0;
           if (currentUses >= perCustomerLimit) {
             res.status(400).json({
@@ -1658,7 +1711,7 @@ export function createApiApp(): express.Express {
           }
         }
         if (firstOrderOnly) {
-          const flagSnap = await getDoc(doc(db, 'customerOrderFlags', emailHash));
+          const flagSnap = await getDoc(doc(getDb(), 'customerOrderFlags', emailHash));
           if (flagSnap.exists() && Number(flagSnap.data().orderCount || 0) > 0) {
             res.status(400).json({
               valid: false,
@@ -1693,7 +1746,7 @@ export function createApiApp(): express.Express {
         let category = typeof rawItem?.category === 'string' ? rawItem.category.trim().toLowerCase() : '';
 
         if (/^[a-zA-Z0-9_-]{1,128}$/.test(productId)) {
-          const prodSnap = await getDoc(doc(db, 'products', productId));
+          const prodSnap = await getDoc(doc(getDb(), 'products', productId));
           if (prodSnap.exists()) {
             const pData = prodSnap.data();
             unitPrice = Number(pData.price);
@@ -1878,7 +1931,7 @@ export function createApiApp(): express.Express {
         let orderData: Record<string, any> | null = null;
         for (const key of candidateKeys) {
           const lookupHash = sha256Hex(`${key}|${customerEmail}`);
-          const snap = await getDoc(doc(db, 'orderTracking', lookupHash));
+          const snap = await getDoc(doc(getDb(), 'orderTracking', lookupHash));
           if (snap.exists()) {
             orderData = snap.data() as Record<string, any>;
             break;
@@ -1889,7 +1942,7 @@ export function createApiApp(): express.Express {
         // Requires an exact email match and leaks no order details on mismatch.
         if (!orderData && /^[a-zA-Z0-9_-]{1,128}$/.test(rawOrderId)) {
           try {
-            const saleSnap = await getDoc(doc(db, 'sales', rawOrderId));
+            const saleSnap = await getDoc(doc(getDb(), 'sales', rawOrderId));
             if (saleSnap.exists()) {
               const sale = saleSnap.data() as Record<string, any>;
               if (normalizeEmail(String(sale.customerEmail || '')) === customerEmail) {
@@ -2212,7 +2265,7 @@ export function createApiApp(): express.Express {
         res.status(400).json({ error: 'Invalid order amount.' });
         return;
       }
-      const settingsSnap = await getDoc(doc(db, 'appSettings', 'referral'));
+      const settingsSnap = await getDoc(doc(getDb(), 'appSettings', 'referral'));
       const settings = settingsSnap.exists()
         ? settingsSnap.data()
         : { isEnabled: true, rewardType: 'fixed', rewardValue: 5, minOrderValue: 25 };
@@ -2260,12 +2313,32 @@ export function createApiApp(): express.Express {
     res.status(404).json({ sent: false, status: 'failed', error: 'API endpoint not found.' });
   });
 
-  app.use('/api', (err: any, _req: Request, res: Response, next: NextFunction) => {
+  app.use('/api', (err: any, req: Request, res: Response, _next: NextFunction) => {
     if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
       res.status(400).json({ sent: false, status: 'failed', error: 'Invalid JSON request body.' });
       return;
     }
-    next(err);
+    const code =
+      typeof err?.code === 'string'
+        ? err.code.replace(/[^A-Za-z0-9_:-]/g, '').slice(0, 64)
+        : 'INTERNAL_ERROR';
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        scope: 'express_api',
+        code,
+        name: typeof err?.name === 'string' ? err.name : 'Error',
+        method: req.method,
+        path: String(req.path || '/').slice(0, 200),
+        message: String(err?.message || 'Unhandled API error')
+          .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, '[REDACTED]')
+          .replace(/\bre_[A-Za-z0-9_]{8,}\b/g, '[REDACTED]')
+          .slice(0, 300)
+      })
+    );
+    if (!res.headersSent) {
+      res.status(500).json({ ok: false, sent: false, status: 'failed', error: 'Internal server error.', code });
+    }
   });
 
   return app;
@@ -2285,6 +2358,29 @@ const isDirectExecution = (() => {
 })();
 
 async function startServer() {
+  // Load .env and compression only for standalone Node runs (Vercel injects env vars and compresses at the edge)
+  try {
+    const dotenvPkg = 'dotenv/config';
+    await import(dotenvPkg);
+  } catch {
+    // Ignore when .env or dotenv is unavailable
+  }
+
+  const extraMiddleware: RequestHandler[] = [];
+  try {
+    const compressionPkg = 'compression';
+    const mod = await import(compressionPkg);
+    const compressionFn = mod?.default || mod;
+    if (typeof compressionFn === 'function') {
+      extraMiddleware.push(compressionFn({ threshold: 1024 }));
+    }
+  } catch {
+    // Optional outside standalone server
+  }
+
+  const serverApp = createApiApp(extraMiddleware);
+  const port = getPort();
+
   // Mount Vite dev middleware in development or serve built dist/ in production
   if (!IS_PROD) {
     const vitePkg = 'vite';
@@ -2293,10 +2389,10 @@ async function startServer() {
       server: { middlewareMode: true, hmr: false },
       appType: 'spa'
     });
-    app.use(vite.middlewares);
+    serverApp.use(vite.middlewares);
   } else {
     const distDir = resolveProjectFile('dist');
-    app.use(
+    serverApp.use(
       express.static(distDir, {
         index: false,
         setHeaders(res, filePath) {
@@ -2310,14 +2406,14 @@ async function startServer() {
         }
       })
     );
-    app.get('/{*splat}', (_req, res) => {
+    serverApp.get('/{*splat}', (_req, res) => {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`${BRAND_NAME} server running on http://0.0.0.0:${PORT} (${IS_PROD ? 'production' : 'development'})`);
+  serverApp.listen(port, '0.0.0.0', () => {
+    console.log(`${BRAND_NAME} server running on http://0.0.0.0:${port} (${IS_PROD ? 'production' : 'development'})`);
   });
 }
 

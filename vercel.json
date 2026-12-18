@@ -3,8 +3,8 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.ts": {
-      "includeFiles": "{firebase-applet-config.json,data/static-catalog.json,utils/emailConfig.ts}",
+    "api/index.mjs": {
+      "includeFiles": "{api/_server.mjs,firebase-applet-config.json,data/static-catalog.json}",
       "maxDuration": 30
     }
   },
