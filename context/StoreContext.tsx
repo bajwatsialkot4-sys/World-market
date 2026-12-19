@@ -67,18 +67,27 @@ const getSafeTime = (datePosted: any): number => {
 export const normalizeCategory = (cat: string): string => {
   if (!cat) return '';
   const c = cat.toLowerCase().trim();
+  if (c === 'sports-bra' || c === 'sports bra' || c === 'sports-bras' || c.includes('sports bra')) return 'sports-bra';
+  if (c === 'yoga-pants' || c === 'yoga pants' || c.includes('yoga') || c.includes('legging')) return 'yoga-pants';
+  if (c === 'joggers' || c === 'jogger' || c.includes('jogger') || c.includes('sweatpant')) return 'joggers';
+  if (c === 'gym-tank' || c === 'gym tank' || c.includes('gym tank') || c.includes('tank top') || c.includes('stringer')) return 'gym-tank';
+  if (c === 'polo' || c === 'polos' || c.includes('polo')) return 'polo';
+  if (c === 'blazer' || c === 'blazers' || c.includes('blazer')) return 'blazers';
+  if (c === 'sweater' || c === 'sweaters' || c.includes('sweater') || c.includes('knitwear')) return 'sweaters';
+  if (c === 'backpack' || c === 'backpacks' || c.includes('backpack') || c.includes('rucksack')) return 'backpacks';
+  if (c === 'boot' || c === 'boots' || c.includes('chelsea boot')) return 'boots';
   if (c === 'hoodie' || c === 'hoodies' || c.includes('hoodie')) return 'hoodie';
-  if (c === 'tshirt' || c === 't-shirt' || c === 't shirt' || c === 't-shirts' || c.includes('t-shirt') || c.includes('tshirt') || c.includes('tee') || c === 'polo') return 'tshirt';
-  if (c === 'jacket' || c === 'jackets' || c.includes('jacket') || c.includes('coat') || c.includes('blazer') || c.includes('windbreaker')) return 'jacket';
-  if (c === 'shoes' || c === 'shoe' || c.includes('shoe') || c.includes('footwear') || c.includes('sneaker') || c.includes('boot')) return 'shoes'; 
+  if (c === 'tshirt' || c === 't-shirt' || c === 't shirt' || c === 't-shirts' || c.includes('t-shirt') || c.includes('tshirt') || c.includes('tee')) return 'tshirt';
+  if (c === 'jacket' || c === 'jackets' || c.includes('jacket') || c.includes('coat') || c.includes('windbreaker') || c.includes('puffer')) return 'jacket';
+  if (c === 'shoes' || c === 'shoe' || c.includes('shoe') || c.includes('footwear') || c.includes('sneaker')) return 'shoes';
   if (c === 'cap' || c === 'caps' || c.includes('cap') || c.includes('hat')) return 'cap';
-  if (c === 'shorts' || c === 'short' || c.includes('short') || c.includes('jogger') || c.includes('pant') || c.includes('yoga')) return 'shorts';
+  if (c === 'shorts' || c === 'short' || c.includes('short')) return 'shorts';
   if (c === 'tracksuit' || c === 'tracksuits' || c.includes('tracksuit')) return 'tracksuit';
   if (c === 'jersey' || c === 'jerseys' || c.includes('jersey') || c.includes('uniform')) return 'jersey';
   if (c.includes('electronic')) return 'electronics';
   if (c.includes('book')) return 'books';
   if (c.includes('jean') || c.includes('denim')) return 'jeans';
-  if (c.includes('accessory') || c.includes('bag') || c.includes('belt') || c.includes('sock') || c.includes('backpack')) return 'accessories';
+  if (c.includes('accessory') || c.includes('bag') || c.includes('belt') || c.includes('sock')) return 'accessories';
   return c;
 };
 
@@ -102,13 +111,22 @@ export const sanitizeProduct = (docId: string, data: Record<string, any>): Produ
 
   let category = rawCategory;
   if (!category || category === 'Clothing' || category === 'Sportswear' || category === 'sportswear' || category === 'General' || category === 'Outdoor') {
-    if (rawId.includes('hoodie') || rawName.includes('hoodie')) category = 'hoodie';
-    else if (rawId.includes('jacket') || rawName.includes('jacket') || rawName.includes('blazer') || rawName.includes('sweater')) category = 'jacket';
-    else if (rawId.includes('shoe') || rawId.includes('sneaker') || rawId.includes('boot') || rawName.includes('shoe') || rawName.includes('sneaker')) category = 'shoes';
-    else if (rawId.includes('shorts') || rawId.includes('jogger') || rawName.includes('short') || rawName.includes('jogger') || rawName.includes('yoga')) category = 'shorts';
+    if (rawId.includes('backpack') || rawName.includes('backpack')) category = 'backpacks';
+    else if (rawId.includes('sports-bra') || rawName.includes('sports bra') || rawName.includes('sports-bra')) category = 'sports-bra';
+    else if (rawId.includes('yoga') || rawName.includes('yoga') || rawName.includes('legging')) category = 'yoga-pants';
+    else if (rawId.includes('jogger') || rawName.includes('jogger') || rawName.includes('sweatpant')) category = 'joggers';
+    else if (rawId.includes('gym-tank') || rawName.includes('gym-tank') || rawName.includes('tank top')) category = 'gym-tank';
+    else if (rawId.includes('polo') || rawName.includes('polo')) category = 'polo';
+    else if (rawId.includes('sweater') || rawName.includes('sweater')) category = 'sweaters';
+    else if (rawId.includes('blazer') || rawName.includes('blazer')) category = 'blazers';
+    else if (rawId.includes('boot') || rawName.includes('boot')) category = 'boots';
+    else if (rawId.includes('hoodie') || rawName.includes('hoodie')) category = 'hoodie';
+    else if (rawId.includes('jacket') || rawName.includes('jacket')) category = 'jacket';
+    else if (rawId.includes('shoe') || rawId.includes('sneaker') || rawName.includes('shoe') || rawName.includes('sneaker')) category = 'shoes';
+    else if (rawId.includes('shorts') || rawName.includes('short')) category = 'shorts';
     else if (rawId.includes('tracksuit') || rawName.includes('tracksuit')) category = 'tracksuit';
     else if (rawId.includes('jersey') || rawName.includes('jersey') || rawName.includes('uniform') || rawName.includes('kit')) category = 'jersey';
-    else if (rawId.includes('polo') || rawId.includes('tshirt') || rawName.includes('t-shirt') || rawName.includes('polo') || rawName.includes('graphic')) category = 'tshirt';
+    else if (rawId.includes('tshirt') || rawName.includes('t-shirt') || rawName.includes('graphic')) category = 'tshirt';
     else if (rawId.includes('cap') || rawName.includes('cap')) category = 'cap';
   }
 
@@ -737,7 +755,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       // Detect if user is specifically searching for a product category
       let primaryTargetCat = '';
-      if (queryNorm === 'jacket' || queryNorm === 'jackets' || queryNorm.startsWith('jacket ') || queryNorm.endsWith(' jacket')) primaryTargetCat = 'jacket';
+      if (queryNorm === 'sports bra' || queryNorm === 'sports bras' || queryNorm === 'sports-bra') primaryTargetCat = 'sports-bra';
+      else if (queryNorm === 'yoga pants' || queryNorm === 'yoga pant' || queryNorm === 'yoga-pants' || queryNorm === 'leggings') primaryTargetCat = 'yoga-pants';
+      else if (queryNorm === 'jogger' || queryNorm === 'joggers' || queryNorm === 'sweatpants') primaryTargetCat = 'joggers';
+      else if (queryNorm === 'gym tank' || queryNorm === 'gym tanks' || queryNorm === 'gym-tank') primaryTargetCat = 'gym-tank';
+      else if (queryNorm === 'polo' || queryNorm === 'polos' || queryNorm === 'polo shirt' || queryNorm === 'polo shirts') primaryTargetCat = 'polo';
+      else if (queryNorm === 'blazer' || queryNorm === 'blazers') primaryTargetCat = 'blazers';
+      else if (queryNorm === 'sweater' || queryNorm === 'sweaters' || queryNorm === 'wool sweater') primaryTargetCat = 'sweaters';
+      else if (queryNorm === 'backpack' || queryNorm === 'backpacks') primaryTargetCat = 'backpacks';
+      else if (queryNorm === 'boot' || queryNorm === 'boots') primaryTargetCat = 'boots';
+      else if (queryNorm === 'jacket' || queryNorm === 'jackets' || queryNorm.startsWith('jacket ') || queryNorm.endsWith(' jacket')) primaryTargetCat = 'jacket';
       else if (queryNorm === 'tracksuit' || queryNorm === 'tracksuits' || queryNorm.startsWith('tracksuit ') || queryNorm.endsWith(' tracksuit')) primaryTargetCat = 'tracksuit';
       else if (queryNorm === 'hoodie' || queryNorm === 'hoodies' || queryNorm.startsWith('hoodie ') || queryNorm.endsWith(' hoodie')) primaryTargetCat = 'hoodie';
       else if (queryNorm === 'tshirt' || queryNorm === 'tshirts' || queryNorm === 'shirt' || queryNorm === 'shirts' || queryNorm === 'tee' || queryNorm === 'tees') primaryTargetCat = 'tshirt';

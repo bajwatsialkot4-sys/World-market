@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { CATEGORIES, ADMIN_EMAILS } from '../constants';
+import { SPECIFIC_PRODUCT_CATEGORIES, formatCategoryLabel, auditProductCategory } from '../utils/productCategories';
 import {
   Product, SaleRecord, SellerInfo, SellerPayoutRecord, SampleRequest, WholesaleQuote,
   EmailLogRecord, TrackedCartRecord, AbandonedCartSettings, CouponRecord, CouponRedemptionRecord,
@@ -970,7 +971,7 @@ const Admin: React.FC = () => {
             { id: 'emailLogs', label: 'Email Logs', icon: '✉️', badge: emailLogs.filter(l => l.status === 'failed').length },
             { id: 'reviews', label: 'Reviews', icon: '⭐', badge: 0 },
             { id: 'sampleRequests', label: 'Sample Requests', icon: '🧵', badge: sampleRequests.filter(r => r.status === 'New').length },
-            { id: 'wholesaleQuotes', label: 'Wholesale Quotes', icon: '🏢', badge: wholesaleQuotes.filter(q => q.status === 'New').length },
+            { id: 'wholesaleQuotes', label: 'Bulk Enquiries', icon: '🏢', badge: wholesaleQuotes.filter(q => q.status === 'New').length },
             { id: 'customers', label: 'Sellers/Users', icon: '👥', badge: 0 },
             { id: 'withdrawals', label: 'Withdrawals', icon: '💸', badge: 0 },
             { id: 'settings', label: 'System Settings', icon: '⚙️', badge: 0 }
@@ -2712,14 +2713,26 @@ const Admin: React.FC = () => {
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Category</label>
-                        <select 
-                          className="w-full bg-gray-50 border p-4 rounded-xl font-bold uppercase text-xs"
+                        <label className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Specific Category</label>
+                        <input
+                          list="admin-specific-categories"
+                          required
+                          placeholder="e.g. hoodie, polo, joggers"
+                          className="w-full bg-gray-50 border p-4 rounded-xl font-bold text-xs"
                           value={newProduct.category}
                           onChange={e => setNewProduct({...newProduct, category: e.target.value})}
-                        >
-                          {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                        </select>
+                        />
+                        <datalist id="admin-specific-categories">
+                          {SPECIFIC_PRODUCT_CATEGORIES.map(c => (
+                            <option key={c.slug} value={c.slug}>{c.label}</option>
+                          ))}
+                          {CATEGORIES.filter(c => !SPECIFIC_PRODUCT_CATEGORIES.some(s => s.slug === c)).map(c => (
+                            <option key={c} value={c}>{formatCategoryLabel(c)}</option>
+                          ))}
+                        </datalist>
+                        <p className="text-[10px] text-gray-500">
+                          Assign a specific category (e.g. <span className="font-bold">{formatCategoryLabel(newProduct.category)}</span>) so search &amp; filters match accurately.
+                        </p>
                       </div>
                     </div>
                     <div className="space-y-1">
@@ -2847,14 +2860,44 @@ const Admin: React.FC = () => {
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Category</label>
-                        <select 
-                          className="w-full bg-gray-50 border p-4 rounded-xl font-bold uppercase text-xs"
+                        <label className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Specific Category</label>
+                        <input
+                          list="admin-edit-specific-categories"
+                          required
+                          placeholder="e.g. hoodie, polo, joggers"
+                          className="w-full bg-gray-50 border p-4 rounded-xl font-bold text-xs"
                           value={editProductData.category}
                           onChange={e => setEditProductData({...editProductData, category: e.target.value})}
-                        >
-                          {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                        </select>
+                        />
+                        <datalist id="admin-edit-specific-categories">
+                          {SPECIFIC_PRODUCT_CATEGORIES.map(c => (
+                            <option key={c.slug} value={c.slug}>{c.label}</option>
+                          ))}
+                          {CATEGORIES.filter(c => !SPECIFIC_PRODUCT_CATEGORIES.some(s => s.slug === c)).map(c => (
+                            <option key={c} value={c}>{formatCategoryLabel(c)}</option>
+                          ))}
+                        </datalist>
+                        {(() => {
+                          const audit = auditProductCategory(editProductData);
+                          return audit.needsReview ? (
+                            <p className="text-[10px] font-bold text-amber-700 mt-1">
+                              Review: {audit.reason}
+                              {audit.suggestedCategory && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditProductData({...editProductData, category: audit.suggestedCategory})}
+                                  className="ml-1.5 underline text-blue-700"
+                                >
+                                  Use "{audit.suggestedCategory}"
+                                </button>
+                              )}
+                            </p>
+                          ) : (
+                            <p className="text-[10px] text-gray-500">
+                              Display: <span className="font-bold">{formatCategoryLabel(editProductData.category)}</span>
+                            </p>
+                          );
+                        })()}
                       </div>
                     </div>
                     <div className="space-y-1">

@@ -430,6 +430,56 @@ const AdminInquiriesPanel: React.FC<AdminInquiriesPanelProps> = ({
     return '#';
   };
 
+  const buildFullRequestSummary = (): string => {
+    if (!selectedItem) return '';
+    if (isSample && selectedSample) {
+      return [
+        `=== W LORD MARKET — SAMPLE REQUEST ===`,
+        `Request ID: ${selectedSample.requestNumber}`,
+        `Status: ${selectedSample.status}`,
+        `Submitted: ${formatDateTime(selectedSample.createdAt)}`,
+        `Customer: ${selectedSample.customerName}`,
+        `Email: ${selectedSample.customerEmail}`,
+        `Country: ${selectedSample.country}`,
+        selectedSample.whatsappNumber ? `WhatsApp: ${selectedSample.whatsappNumber}` : '',
+        `Category: ${selectedSample.productCategory}`,
+        `Product: ${selectedSample.productName}`,
+        selectedSample.productId ? `Product Ref / ID: ${selectedSample.productId}` : '',
+        `Sample Quantity: ${selectedSample.sampleQuantity}`,
+        `Size: ${selectedSample.size} | Color: ${selectedSample.color}`,
+        `Fabric: ${selectedSample.fabricPreference}`,
+        selectedSample.instructions ? `Instructions & Customization:\n${selectedSample.instructions}` : '',
+        selectedSample.designReferenceUrl ? `Design Link: ${selectedSample.designReferenceUrl}` : '',
+        `Uploaded Files: ${selectedSample.attachments?.length || 0}`
+      ].filter(Boolean).join('\n');
+    }
+    if (!isSample && selectedWholesale) {
+      return [
+        `=== W LORD MARKET — BULK MANUFACTURING ENQUIRY ===`,
+        `Enquiry ID: ${selectedWholesale.quoteNumber}`,
+        `Status: ${selectedWholesale.status}`,
+        `Submitted: ${formatDateTime(selectedWholesale.createdAt)}`,
+        `Buyer / Company: ${selectedWholesale.customerName}`,
+        `Email: ${selectedWholesale.contactEmail}`,
+        `Country: ${selectedWholesale.country}`,
+        selectedWholesale.whatsappNumber ? `WhatsApp: ${selectedWholesale.whatsappNumber}` : '',
+        `Category: ${selectedWholesale.productCategory}`,
+        `Product Summary: ${selectedWholesale.productName}`,
+        selectedWholesale.productId ? `Product Ref / ID: ${selectedWholesale.productId}` : '',
+        `Estimated Quantity: ${selectedWholesale.estimatedQuantity.toLocaleString()} pcs`,
+        `Size Breakdown: ${selectedWholesale.sizeBreakdown}`,
+        `Colors: ${selectedWholesale.colorPreferences}`,
+        `Fabric: ${selectedWholesale.fabricPreference}`,
+        `Branding: ${selectedWholesale.brandingRequirements}`,
+        `Delivery Target: ${selectedWholesale.deliveryTimeframe}`,
+        selectedWholesale.additionalRequirements ? `Full Requirements:\n${selectedWholesale.additionalRequirements}` : '',
+        selectedWholesale.designReferenceUrl ? `Design Link: ${selectedWholesale.designReferenceUrl}` : '',
+        `Uploaded Files: ${selectedWholesale.attachments?.length || 0}`
+      ].filter(Boolean).join('\n');
+    }
+    return '';
+  };
+
   return (
     <div className="space-y-8">
       {/* Header */}
@@ -443,14 +493,17 @@ const AdminInquiriesPanel: React.FC<AdminInquiriesPanelProps> = ({
             {isSample ? <Layers size={26} /> : <Briefcase size={26} />}
           </div>
           <div>
+            <p className="text-[10px] font-black uppercase tracking-[0.18em] text-blue-600 mb-0.5">
+              Manufacturing Requests
+            </p>
             <h3 className="text-2xl md:text-3xl font-black italic tracking-tighter uppercase">
-              {isSample ? 'Custom Sample ' : 'Wholesale Quote '}
-              <span className="text-blue-600 underline">Requests</span>
+              {isSample ? 'Sample ' : 'Bulk Manufacturing '}
+              <span className="text-blue-600 underline">{isSample ? 'Requests' : 'Enquiries'}</span>
             </h3>
             <p className="text-xs font-bold text-gray-500 mt-0.5">
               {isSample
-                ? 'Review custom sample submissions, inspect uploaded artwork, and manage sample pricing.'
-                : 'Review bulk buyer inquiries, inspect design files, and prepare wholesale quotations.'}
+                ? 'Review individual sample submissions, inspect uploaded artwork, and manage sample quotes.'
+                : 'Review bulk B2B manufacturing enquiries, specs, private label details, and quotations.'}
             </p>
           </div>
         </div>
@@ -757,14 +810,25 @@ const AdminInquiriesPanel: React.FC<AdminInquiriesPanelProps> = ({
                   Submitted {formatDateTime(selectedItem.createdAt)} • Last updated {formatDateTime(selectedItem.updatedAt)}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedId(null)}
-                aria-label="Close modal"
-                className="p-2 bg-white/10 hover:bg-white/20 rounded-xl text-white shrink-0"
-              >
-                <X size={20} />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleCopy(buildFullRequestSummary(), 'fullSummary', 'full request details')}
+                  className="px-3 py-2 bg-white/10 hover:bg-white/20 rounded-xl text-white text-xs font-bold inline-flex items-center gap-1.5 min-h-[40px]"
+                  title="Copy full request details"
+                >
+                  {copiedKey === 'fullSummary' ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                  <span className="hidden sm:inline">{copiedKey === 'fullSummary' ? 'Copied' : 'Copy Details'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(null)}
+                  aria-label="Close modal"
+                  className="p-2 bg-white/10 hover:bg-white/20 rounded-xl text-white shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center"
+                >
+                  <X size={20} />
+                </button>
+              </div>
             </div>
 
             {/* Modal Body */}
@@ -1052,6 +1116,9 @@ const AdminInquiriesPanel: React.FC<AdminInquiriesPanelProps> = ({
                         </option>
                       ))}
                     </select>
+                    <p className="text-[10px] text-gray-500 mt-1">
+                      Allowed by current database security rules: New, Under Review, Quote Sent, Approved, Rejected, Completed.
+                    </p>
                   </div>
 
                   <div>

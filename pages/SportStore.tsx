@@ -1,31 +1,71 @@
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  MessageCircle, 
-  Star, 
-  ShieldCheck, 
-  Globe, 
-  Zap, 
-  Award, 
-  Users, 
-  X, 
-  Maximize2, 
+import {
+  MessageCircle,
+  ShieldCheck,
+  Globe,
+  Award,
+  Users,
+  X,
+  Maximize2,
   ZoomIn,
-  ChevronRight,
   Info,
   Search,
-  ChevronDown
+  ChevronDown,
+  MapPin,
+  Layers,
+  Package,
+  ArrowRight,
+  CheckCircle2,
+  FileText
 } from 'lucide-react';
 import { ADMIN_WHATSAPP } from '../constants';
 import { getWhatsAppLink } from '../services/routingUtils';
 import SEO from '../components/SEO';
+import {
+  SampleOrderModal,
+  BulkQuoteModal,
+  PrefillProductContext
+} from '../components/ManufacturerRequestModals';
+import {
+  BULK_DISCOUNT_TIERS,
+  MANUFACTURING_SERVICES,
+  MANUFACTURING_STEPS,
+  TARGET_MARKETS
+} from '../utils/manufacturerData';
+import heroStudioImg from '../src/assets/images/manufacturer_hero_sialkot_1797669488052.jpg';
+import sublimationImg from '../src/assets/images/mfg_sublimation_print_1797669488195.jpg';
+import sampleInspectionImg from '../src/assets/images/mfg_sample_inspection_1797669489120.jpg';
+import bulkDispatchImg from '../src/assets/images/mfg_bulk_dispatch_1797669487276.jpg';
 
 const SportStore: React.FC = () => {
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [isCategoryOpen, setIsCategoryOpen] = useState(false);
+
+  const [isSampleModalOpen, setIsSampleModalOpen] = useState(false);
+  const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+  const [modalPrefill, setModalPrefill] = useState<PrefillProductContext | null>(null);
+  const catalogRef = useRef<HTMLDivElement | null>(null);
+
+  const openSampleModal = (prefill?: PrefillProductContext) => {
+    setModalPrefill(prefill || null);
+    setIsSampleModalOpen(true);
+  };
+
+  const openBulkModal = (prefill?: PrefillProductContext) => {
+    setModalPrefill(prefill || null);
+    setIsBulkModalOpen(true);
+  };
+
+  const scrollToCatalog = (categoryId?: string) => {
+    if (categoryId) {
+      setActiveCategory(categoryId);
+    }
+    catalogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const categories = [
     {
@@ -353,8 +393,8 @@ const SportStore: React.FC = () => {
       .filter(cat => activeCategory === 'all' || cat.id === activeCategory)
       .map(cat => {
         if (!searchQuery.trim()) return cat;
+        const searchTerms = searchQuery.toLowerCase().trim().split(/\s+/);
         const filteredImages = cat.images.filter((_, idx) => {
-          const searchTerms = searchQuery.toLowerCase().split(' ');
           const itemName = `${cat.title} Design #${idx + 1}`.toLowerCase();
           return searchTerms.every(term => itemName.includes(term) || cat.title.toLowerCase().includes(term));
         });
@@ -363,160 +403,504 @@ const SportStore: React.FC = () => {
       .filter(cat => cat.images.length > 0);
   }, [searchQuery, activeCategory]);
 
+  const craftsmanshipCards = [
+    {
+      image: sublimationImg,
+      title: 'Custom Sublimation & Embroidery',
+      caption: 'Full-color athletic panel printing, thread-matched embroidery, and fabric swatch review before production.'
+    },
+    {
+      image: sampleInspectionImg,
+      title: 'Individual Sample Development',
+      caption: 'Check stitching, sizing, GSM weight, and logo placement on a physical sample before scaling to bulk.'
+    },
+    {
+      image: bulkDispatchImg,
+      title: 'Export Packing & Global Dispatch',
+      caption: 'Folded, polybagged, and carton-packed shipments prepared for international buyers worldwide.'
+    }
+  ];
+
   return (
-    <div className="min-h-screen bg-white font-sans text-gray-900">
+    <div className="min-h-screen bg-white font-sans text-slate-900">
       <SEO
-        title="Custom Sportswear Gallery & Sport Store"
-        description="Browse custom sportswear designs, sublimated team uniforms, soccer kits, basketball jerseys, and athletic apparel manufactured by W-LORD MARKET."
+        title="Custom Sportswear & Clothing Manufacturer | Sialkot, Pakistan"
+        description="W LORD MARKET is a direct sportswear and clothing manufacturer in Sialkot, Pakistan serving B2B buyers in the US, UK, Europe, Middle East, and worldwide. Order individual samples or request bulk manufacturing quotes."
       />
-      {/* Sticky WhatsApp Button */}
+
+      {/* Preserved Floating WhatsApp Button */}
       <motion.button
         initial={{ scale: 0 }}
         animate={{ scale: 1 }}
-        whileHover={{ scale: 1.1 }}
-        onClick={() => handleWhatsAppOrder('General Inquiry')}
-        className="fixed bottom-8 right-8 z-50 bg-green-500 text-white p-4 rounded-full shadow-2xl flex items-center justify-center hover:bg-green-600 transition-colors"
+        whileHover={{ scale: 1.06 }}
+        onClick={() => handleWhatsAppOrder('General Manufacturing Inquiry')}
+        aria-label="Contact W LORD MARKET via WhatsApp"
+        className="fixed bottom-5 right-5 sm:bottom-7 sm:right-7 z-40 bg-emerald-600 text-white p-3.5 sm:p-4 rounded-full shadow-2xl flex items-center justify-center hover:bg-emerald-700 transition-colors min-h-[52px] min-w-[52px]"
       >
-        <MessageCircle size={32} />
+        <MessageCircle size={26} />
       </motion.button>
 
-      {/* Hero Section */}
-      <header className="relative py-20 bg-gray-900 text-white overflow-hidden">
-        <div className="absolute inset-0 opacity-30">
-          <img 
-            src="https://images.unsplash.com/photo-1504450758481-7338eba7524a?auto=format&fit=crop&q=80&w=1920" 
-            alt="Stadium" 
-            className="w-full h-full object-cover"
+      {/* Hero Section — Official B2B Manufacturer Page */}
+      <header className="relative bg-slate-950 text-white overflow-hidden">
+        <div className="absolute inset-0">
+          <img
+            src={heroStudioImg}
+            alt="W LORD MARKET sportswear and apparel manufacturing workshop"
+            className="w-full h-full object-cover object-center opacity-55"
             referrerPolicy="no-referrer"
           />
+          <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/88 to-slate-950/45" />
         </div>
-        <div className="relative z-10 max-w-7xl mx-auto px-4 text-center">
-          <motion.h1 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="text-4xl md:text-6xl font-black italic uppercase tracking-tighter mb-6"
-          >
-            I Am a Manufacturer & Supplier of <span className="text-blue-500">Premium Sports Uniforms</span> Worldwide
-          </motion.h1>
-          <motion.p 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.2 }}
-            className="max-w-4xl mx-auto text-lg md:text-xl text-gray-300 leading-relaxed font-medium"
-          >
-            I am a direct factory manufacturer with years of experience in producing high-quality sports uniforms. We design and manufacture all types of uniforms including Football, Basketball, Baseball, American Football, Ice Hockey, Gym Wear, and more. Our products are exported worldwide with premium quality, custom designs, and affordable pricing.
-          </motion.p>
+
+        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-24 lg:py-28">
+          <div className="max-w-3xl">
+            <p className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-amber-400 mb-5">
+              <MapPin size={14} className="shrink-0" />
+              Sialkot, Pakistan • Direct Sportswear &amp; Apparel Manufacturer
+            </p>
+
+            <motion.h1
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45 }}
+              className="text-3xl sm:text-5xl lg:text-6xl font-black uppercase tracking-tight leading-[1.06] text-white"
+            >
+              Custom Sportswear &amp; Clothing Manufacturing for Global Brands
+            </motion.h1>
+
+            <motion.p
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45, delay: 0.1 }}
+              className="mt-5 text-base sm:text-lg text-slate-200 leading-relaxed max-w-2xl font-normal"
+            >
+              Factory-direct team uniforms, custom apparel, private label branding, individual samples, and bulk manufacturing — exporting from Sialkot to buyers in the United States, United Kingdom, Europe, Middle East, and worldwide.
+            </motion.p>
+
+            {/* Primary Dual CTAs: Sample Order vs Bulk Manufacturing Quote */}
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45, delay: 0.18 }}
+              className="mt-8 flex flex-col sm:flex-row gap-3.5"
+            >
+              <button
+                type="button"
+                onClick={() => openSampleModal()}
+                className="min-h-[52px] px-7 bg-white hover:bg-slate-100 text-slate-950 font-black uppercase tracking-wider text-xs sm:text-sm rounded-xl inline-flex items-center justify-center gap-2.5 shadow-xl transition-colors"
+              >
+                <Layers size={18} className="text-slate-900" />
+                Order a Sample
+              </button>
+              <button
+                type="button"
+                onClick={() => openBulkModal()}
+                className="min-h-[52px] px-7 bg-blue-600 hover:bg-blue-500 text-white font-black uppercase tracking-wider text-xs sm:text-sm rounded-xl inline-flex items-center justify-center gap-2.5 shadow-xl shadow-blue-900/40 transition-colors"
+              >
+                <Package size={18} />
+                Request Bulk Order Quote
+              </button>
+            </motion.div>
+
+            {/* Quiet market line */}
+            <div className="mt-8 pt-6 border-t border-white/15 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-semibold text-slate-300">
+              <span className="text-slate-400 uppercase tracking-widest text-[10px]">Serving Buyers In</span>
+              {TARGET_MARKETS.map((market) => (
+                <span key={market} className="inline-flex items-center gap-1.5">
+                  <Globe size={12} className="text-blue-400" />
+                  {market}
+                </span>
+              ))}
+            </div>
+          </div>
         </div>
       </header>
 
-      {/* Trust Bar */}
-      <div className="bg-gray-100 py-4 border-b border-gray-200">
-        <div className="max-w-7xl mx-auto px-4 flex flex-wrap justify-center gap-8 md:gap-16 text-xs font-bold uppercase tracking-widest text-gray-500">
-          <div className="flex items-center gap-2"><ShieldCheck size={16} className="text-green-500" /> Factory Direct</div>
-          <div className="flex items-center gap-2"><Globe size={16} className="text-blue-500" /> Worldwide Shipping</div>
-          <div className="flex items-center gap-2"><Award size={16} className="text-yellow-500" /> Premium Quality</div>
-          <div className="flex items-center gap-2"><Users size={16} className="text-purple-500" /> Custom Teamwear</div>
-        </div>
-      </div>
-
-      {/* Bulk Order Offers Section */}
-      <section className="bg-blue-50 py-16 border-y border-blue-100">
-        <div className="max-w-7xl mx-auto px-4">
-          <div className="text-center mb-12">
-            <motion.h2 
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              className="text-3xl md:text-5xl font-black italic uppercase tracking-tighter text-gray-900 mb-4"
-            >
-              🔥 Bulk Order Special Discounts
-            </motion.h2>
-            <p className="text-gray-600 font-bold uppercase tracking-widest text-sm">
-              Save more when you order for your entire team or league
-            </p>
+      {/* Clean Value Strip */}
+      <section className="bg-slate-50 border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 grid grid-cols-2 lg:grid-cols-4 gap-4 text-xs font-bold uppercase tracking-wider text-slate-700">
+          <div className="flex items-center gap-2.5">
+            <ShieldCheck size={18} className="text-emerald-600 shrink-0" />
+            <span>Direct Sialkot Factory</span>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              { range: "10 to 50", discount: "5%" },
-              { range: "50 to 100", discount: "10%" },
-              { range: "100 to 200", discount: "10%" },
-              { range: "200 to 500", discount: "15%" },
-              { range: "500 to 1000", discount: "20%" },
-              { range: "1000 to 5000", discount: "30%" },
-              { range: "5000 to 10000", discount: "50%" },
-            ].map((offer, idx) => (
-              <motion.div
-                key={idx}
-                initial={{ opacity: 0, scale: 0.9 }}
-                whileInView={{ opacity: 1, scale: 1 }}
-                viewport={{ once: true }}
-                transition={{ delay: idx * 0.05 }}
-                whileHover={{ y: -5 }}
-                className="bg-white p-6 rounded-2xl border-2 border-blue-200 shadow-sm flex flex-col items-center text-center group hover:border-blue-500 transition-all"
-              >
-                <span className="text-gray-500 text-xs font-black uppercase tracking-widest mb-2">Order Quantity</span>
-                <span className="text-xl font-black text-gray-900 mb-4">{offer.range} Pieces</span>
-                <div className="bg-blue-600 text-white px-4 py-2 rounded-full font-black text-lg shadow-lg shadow-blue-600/20 group-hover:bg-blue-700">
-                  Get {offer.discount} OFF
-                </div>
-              </motion.div>
-            ))}
-            {/* Special Contact Card */}
-            <motion.div
-              initial={{ opacity: 0, scale: 0.9 }}
-              whileInView={{ opacity: 1, scale: 1 }}
-              viewport={{ once: true }}
-              transition={{ delay: 0.4 }}
-              whileHover={{ y: -5 }}
-              className="bg-gray-900 p-6 rounded-2xl border-2 border-gray-800 shadow-sm flex flex-col items-center text-center group hover:border-blue-500 transition-all"
-            >
-              <span className="text-gray-400 text-xs font-black uppercase tracking-widest mb-2">Custom Quote</span>
-              <span className="text-xl font-black text-white mb-4">Larger Orders</span>
-              <button 
-                onClick={() => handleWhatsAppOrder('Bulk Order Inquiry')}
-                className="bg-white text-gray-900 px-4 py-2 rounded-full font-black text-lg shadow-lg shadow-white/10 group-hover:bg-blue-500 group-hover:text-white transition-colors"
-              >
-                Contact Us
-              </button>
-            </motion.div>
+          <div className="flex items-center gap-2.5">
+            <Layers size={18} className="text-blue-600 shrink-0" />
+            <span>Individual Samples Available</span>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <Award size={18} className="text-amber-600 shrink-0" />
+            <span>Private Label &amp; Branding</span>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <Users size={18} className="text-slate-800 shrink-0" />
+            <span>Team &amp; Wholesale Orders</span>
           </div>
         </div>
       </section>
 
-      {/* Sport Navigation & Search Bar */}
-      <div className="sticky top-[164px] md:top-[120px] z-40 bg-white/95 backdrop-blur-md border-b border-gray-200 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 py-4 flex flex-col md:flex-row gap-4 items-center justify-between">
-          {/* Category Dropdown/Selector */}
-          <div className="relative w-full md:w-64">
-            <button 
-              onClick={() => setIsCategoryOpen(!isCategoryOpen)}
-              className="w-full flex items-center justify-between px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm font-black uppercase tracking-widest text-gray-900 hover:bg-gray-100 transition-colors"
+      {/* Sample Order vs Bulk Manufacturing Order — Two Clear Paths */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20">
+        <div className="max-w-2xl mb-10">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700 mb-2">
+            Start Your Manufacturing Inquiry
+          </p>
+          <h2 className="text-2xl sm:text-4xl font-black uppercase tracking-tight text-slate-950">
+            Two Dedicated Paths for International Buyers
+          </h2>
+          <p className="mt-3 text-sm sm:text-base text-slate-600 leading-relaxed">
+            Whether you want to test a single custom garment first or request a quotation for a bulk team or private label run, submit your brief directly to our team. Neither request charges your card or creates a confirmed paid order.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Path A: Sample Order */}
+          <div className="border border-slate-200 bg-white rounded-2xl p-6 sm:p-8 flex flex-col justify-between shadow-sm hover:border-slate-400 transition-colors">
+            <div>
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <div className="w-11 h-11 rounded-xl bg-slate-950 text-amber-400 flex items-center justify-center">
+                  <Layers size={22} />
+                </div>
+                <span className="text-[11px] font-bold uppercase tracking-widest text-slate-500">
+                  Option A • Evaluation
+                </span>
+              </div>
+              <h3 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-slate-950">
+                Sample Order Request
+              </h3>
+              <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">
+                Order an individual product sample to review fabric handfeel, stitching, fit, and custom logo execution without committing to a bulk order.
+              </p>
+              <ul className="mt-5 space-y-2 text-sm text-slate-700">
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
+                  <span>Choose category, product reference, size, color, and fabric preference</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
+                  <span>Upload logo artwork or reference images directly (or paste a link)</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
+                  <span>Saved in our system with a unique Request ID + ready WhatsApp summary</span>
+                </li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => openSampleModal()}
+              className="mt-7 w-full min-h-[48px] bg-slate-950 hover:bg-slate-800 text-white rounded-xl font-black uppercase tracking-wider text-xs inline-flex items-center justify-center gap-2 transition-colors"
             >
-              <span className="flex items-center gap-2">
-                <ChevronDown size={16} className={`transition-transform duration-300 ${isCategoryOpen ? 'rotate-180' : ''}`} />
-                {activeCategory === 'all' ? 'All Collections' : categories.find(c => c.id === activeCategory)?.title}
+              Order a Sample
+              <ArrowRight size={16} />
+            </button>
+          </div>
+
+          {/* Path B: Bulk Manufacturing Quote */}
+          <div className="border border-blue-200 bg-blue-50/40 rounded-2xl p-6 sm:p-8 flex flex-col justify-between shadow-sm hover:border-blue-500 transition-colors">
+            <div>
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <div className="w-11 h-11 rounded-xl bg-blue-700 text-white flex items-center justify-center">
+                  <Package size={22} />
+                </div>
+                <span className="text-[11px] font-bold uppercase tracking-widest text-blue-700">
+                  Option B • Production
+                </span>
+              </div>
+              <h3 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-slate-950">
+                Bulk Manufacturing Order
+              </h3>
+              <p className="mt-2.5 text-sm text-slate-700 leading-relaxed">
+                Request a tailored B2B quotation for teams, clubs, clothing brands, distributors, or private label collections across multiple styles.
+              </p>
+              <ul className="mt-5 space-y-2 text-sm text-slate-700">
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 size={16} className="text-blue-700 shrink-0 mt-0.5" />
+                  <span>Add multiple product styles with per-style quantities and size breakdown</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 size={16} className="text-blue-700 shrink-0 mt-0.5" />
+                  <span>Specify printing, embroidery, private labels, tags, packaging &amp; destination</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 size={16} className="text-blue-700 shrink-0 mt-0.5" />
+                  <span>Saved in our Admin Panel with a unique Enquiry ID + ready WhatsApp brief</span>
+                </li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => openBulkModal()}
+              className="mt-7 w-full min-h-[48px] bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-black uppercase tracking-wider text-xs inline-flex items-center justify-center gap-2 transition-colors shadow-lg shadow-blue-700/20"
+            >
+              Request Bulk Order Quote
+              <ArrowRight size={16} />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Manufacturing Services */}
+      <section className="bg-slate-50 border-y border-slate-200 py-14 sm:py-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-2xl mb-10">
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700 mb-2">
+              Capabilities
+            </p>
+            <h2 className="text-2xl sm:text-4xl font-black uppercase tracking-tight text-slate-950">
+              Manufacturing Services
+            </h2>
+            <p className="mt-3 text-sm sm:text-base text-slate-600">
+              Core custom sportswear and apparel production categories manufactured to buyer specifications.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {MANUFACTURING_SERVICES.map((service) => (
+              <div
+                key={service.id}
+                className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between"
+              >
+                <div>
+                  <h3 className="text-lg font-black uppercase tracking-tight text-slate-950">
+                    {service.title}
+                  </h3>
+                  <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+                    {service.summary}
+                  </p>
+                  <ul className="mt-4 pt-4 border-t border-slate-100 space-y-1.5 text-xs font-semibold text-slate-700">
+                    {service.details.map((item) => (
+                      <li key={item} className="flex items-center gap-2">
+                        <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {service.categoryFilter ? (
+                  <button
+                    type="button"
+                    onClick={() => scrollToCatalog(service.categoryFilter)}
+                    className="mt-5 text-xs font-black uppercase tracking-wider text-blue-700 hover:text-blue-900 inline-flex items-center gap-1.5 self-start min-h-[36px]"
+                  >
+                    View Designs <ArrowRight size={14} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openBulkModal({ productName: service.title })}
+                    className="mt-5 text-xs font-black uppercase tracking-wider text-slate-900 hover:text-blue-700 inline-flex items-center gap-1.5 self-start min-h-[36px]"
+                  >
+                    Request Quotation <ArrowRight size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Studio Craftsmanship Strip */}
+          <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-6">
+            {craftsmanshipCards.map((card) => (
+              <figure key={card.title} className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
+                  <img
+                    src={card.image}
+                    alt={card.title}
+                    loading="lazy"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <figcaption className="p-5">
+                  <h3 className="text-sm font-black uppercase tracking-wide text-slate-950">
+                    {card.title}
+                  </h3>
+                  <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+                    {card.caption}
+                  </p>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Manufacturing Process Flow */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20">
+        <div className="max-w-2xl mb-10">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700 mb-2">
+            How It Works
+          </p>
+          <h2 className="text-2xl sm:text-4xl font-black uppercase tracking-tight text-slate-950">
+            From Sample Brief to International Dispatch
+          </h2>
+          <p className="mt-3 text-sm text-slate-600">
+            Exact production timelines, fabric specifications, and shipping options are confirmed individually on each quotation.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          {MANUFACTURING_STEPS.map((item) => (
+            <div key={item.step} className="border-t-2 border-slate-900 pt-4 pb-2 flex flex-col">
+              <span className="font-mono text-xs font-black text-blue-700">{item.step}</span>
+              <h3 className="mt-2 text-sm font-black uppercase tracking-tight text-slate-950">
+                {item.title}
+              </h3>
+              <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+                {item.description}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Preserved & Upgraded Bulk Order Special Discounts */}
+      <section className="bg-slate-950 text-white py-14 sm:py-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
+            <div className="max-w-2xl">
+              <p className="text-xs font-bold uppercase tracking-[0.16em] text-amber-400 mb-2">
+                Volume Pricing Guide
+              </p>
+              <h2 className="text-2xl sm:text-4xl font-black uppercase tracking-tight text-white">
+                Bulk Order Special Discounts
+              </h2>
+              <p className="mt-3 text-sm sm:text-base text-slate-300 leading-relaxed">
+                Indicative discount tiers for eligible teamwear and custom apparel manufacturing runs. Select any tier to pre-fill a bulk quotation enquiry.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => openSampleModal()}
+                className="min-h-[44px] px-5 border border-white/25 hover:bg-white/10 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-colors"
+              >
+                Order a Sample First
+              </button>
+              <button
+                type="button"
+                onClick={() => openBulkModal()}
+                className="min-h-[44px] px-5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors"
+              >
+                Request Bulk Quote
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {BULK_DISCOUNT_TIERS.map((offer) => (
+              <div
+                key={offer.range}
+                className="bg-white/5 border border-white/15 rounded-2xl p-5 flex flex-col justify-between hover:border-blue-400 transition-colors"
+              >
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                    Order Quantity
+                  </p>
+                  <p className="text-lg font-black text-white mt-1">
+                    {offer.range} Pieces
+                  </p>
+                  <p className="text-2xl font-black text-amber-400 mt-3">
+                    {offer.discount} OFF
+                  </p>
+                  <p className="text-xs text-slate-300 mt-1.5">
+                    {offer.note}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openBulkModal({ quantity: offer.minQty })}
+                  className="mt-5 w-full min-h-[40px] bg-white/10 hover:bg-blue-600 text-white rounded-xl text-[11px] font-bold uppercase tracking-wider transition-colors"
+                >
+                  Quote {offer.minQty}+ Pcs
+                </button>
+              </div>
+            ))}
+
+            {/* Larger Orders Card */}
+            <div className="bg-blue-700 border border-blue-500 rounded-2xl p-5 flex flex-col justify-between">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-blue-100">
+                  Custom Contract
+                </p>
+                <p className="text-lg font-black text-white mt-1">
+                  Larger Orders (10,000+)
+                </p>
+                <p className="text-xs text-blue-100 mt-3 leading-relaxed">
+                  Share your full specification brief for tailored factory quotation, fabric planning, and export scheduling.
+                </p>
+              </div>
+              <div className="mt-5 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => openBulkModal({ quantity: 10000 })}
+                  className="w-full min-h-[40px] bg-white text-slate-950 hover:bg-slate-100 rounded-xl text-[11px] font-black uppercase tracking-wider transition-colors"
+                >
+                  Request Custom Quote
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleWhatsAppOrder('Bulk Order Inquiry (10,000+ Pieces)')}
+                  className="w-full min-h-[40px] bg-blue-800 hover:bg-blue-900 text-white rounded-xl text-[11px] font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <MessageCircle size={14} /> WhatsApp Direct
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <p className="mt-6 text-xs text-slate-400 leading-relaxed flex items-start gap-2">
+            <Info size={14} className="shrink-0 mt-0.5 text-amber-400" />
+            <span>
+              Discount conditions: Applies to eligible custom sportswear and apparel manufacturing orders subject to style, fabric, printing/embroidery complexity, and confirmation by our team on your formal quotation. Note that the 50–100 and 100–200 piece brackets currently list the same 10% rate pending admin review. Individual samples are quoted separately.
+            </span>
+          </p>
+        </div>
+      </section>
+
+      {/* Catalog Anchor & Compact Sticky Filter/Search Bar */}
+      <div
+        ref={catalogRef}
+        className="sticky top-[72px] md:top-[80px] z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-sm"
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
+          {/* Category Dropdown */}
+          <div className="relative w-full sm:w-64">
+            <button
+              type="button"
+              onClick={() => setIsCategoryOpen(!isCategoryOpen)}
+              className="w-full min-h-[44px] flex items-center justify-between px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-black uppercase tracking-wider text-slate-900 hover:bg-slate-100 transition-colors"
+            >
+              <span className="truncate">
+                {activeCategory === 'all'
+                  ? 'All Manufacturing Lines'
+                  : categories.find(c => c.id === activeCategory)?.title}
               </span>
+              <ChevronDown
+                size={16}
+                className={`shrink-0 ml-2 transition-transform duration-200 ${isCategoryOpen ? 'rotate-180' : ''}`}
+              />
             </button>
             <AnimatePresence>
               {isCategoryOpen && (
                 <motion.div
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: 10 }}
-                  className="absolute top-full left-0 right-0 mt-2 bg-white border border-gray-100 rounded-2xl shadow-2xl overflow-hidden"
+                  exit={{ opacity: 0, y: 6 }}
+                  className="absolute top-full left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden max-h-80 overflow-y-auto z-50"
                 >
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => { setActiveCategory('all'); setIsCategoryOpen(false); }}
-                    className={`w-full text-left px-5 py-3 text-xs font-black uppercase tracking-widest hover:bg-blue-50 transition-colors ${activeCategory === 'all' ? 'bg-blue-50 text-blue-600' : 'text-gray-600'}`}
+                    className={`w-full text-left px-4 py-3 text-xs font-black uppercase tracking-wider hover:bg-blue-50 transition-colors ${activeCategory === 'all' ? 'bg-blue-50 text-blue-700' : 'text-slate-700'}`}
                   >
-                    All Collections
+                    All Manufacturing Lines
                   </button>
                   {categories.map(cat => (
-                    <button 
+                    <button
+                      type="button"
                       key={cat.id}
                       onClick={() => { setActiveCategory(cat.id); setIsCategoryOpen(false); }}
-                      className={`w-full text-left px-5 py-3 text-xs font-black uppercase tracking-widest hover:bg-blue-50 transition-colors ${activeCategory === cat.id ? 'bg-blue-50 text-blue-600' : 'text-gray-600'}`}
+                      className={`w-full text-left px-4 py-3 text-xs font-black uppercase tracking-wider hover:bg-blue-50 transition-colors ${activeCategory === cat.id ? 'bg-blue-50 text-blue-700' : 'text-slate-700'}`}
                     >
                       {cat.title}
                     </button>
@@ -526,20 +910,22 @@ const SportStore: React.FC = () => {
             </AnimatePresence>
           </div>
 
-          {/* Dedicated Sport Search */}
-          <div className="relative w-full md:max-w-xl">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={20} />
-            <input 
+          {/* Search Designs */}
+          <div className="relative flex-1 sm:max-w-lg">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+            <input
               type="text"
-              placeholder="Search sports designs (e.g. 'T-Shirt #5')..."
+              placeholder="Search designs (e.g. 'Basketball', 'Hoodies #3')..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-12 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white text-sm font-semibold transition-all"
+              className="w-full min-h-[44px] pl-10 pr-10 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 focus:bg-white text-sm font-medium transition-all"
             />
             {searchQuery && (
-              <button 
+              <button
+                type="button"
+                aria-label="Clear search"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700"
               >
                 <X size={16} />
               </button>
@@ -548,103 +934,177 @@ const SportStore: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 py-12">
+      {/* Design Catalog Gallery (All 10 Existing Collections & Cloudinary Assets Preserved) */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         {filteredCategories.length > 0 ? (
           filteredCategories.map((category) => (
-            <section key={category.id} className="mb-24">
-            {/* Category Header */}
-            <div className="mb-12 border-l-8 border-blue-600 pl-8">
-              <h2 className="text-4xl font-black italic uppercase tracking-tighter mb-4">{category.title}</h2>
-              <div className="max-w-3xl space-y-4">
-                <p className="text-xl text-gray-700 font-semibold leading-tight">
-                  {category.description}
-                </p>
-                <div className="flex flex-wrap gap-6 text-sm">
-                  <div className="flex items-center gap-2 text-gray-500 font-bold uppercase tracking-wider">
-                    <Maximize2 size={16} /> {category.sizeInfo}
-                  </div>
-                  <div className="flex items-center gap-2 text-gray-500 font-bold uppercase tracking-wider">
-                    <Info size={16} /> {category.colorNote}
+            <section key={category.id} className="mb-20">
+              {/* Clean Editorial Category Header */}
+              <div className="pb-6 mb-8 border-b border-slate-200 flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+                <div className="max-w-3xl">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-700 mb-1.5">
+                    Design Collection • Reference From ${category.price}
+                  </p>
+                  <h2 className="text-2xl sm:text-4xl font-black uppercase tracking-tight text-slate-950">
+                    {category.title}
+                  </h2>
+                  <p className="mt-2.5 text-sm sm:text-base text-slate-600 leading-relaxed">
+                    {category.description}
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-xs font-semibold text-slate-600">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Maximize2 size={14} className="text-slate-400" /> {category.sizeInfo}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Info size={14} className="text-slate-400" /> {category.colorNote}
+                    </span>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            {/* Product Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8">
-              {category.images.map((img, index) => (
-                <motion.div
-                  key={`${category.id}-${index}`}
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  whileInView={{ opacity: 1, scale: 1 }}
-                  viewport={{ once: true }}
-                  className="group bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col"
-                >
-                  {/* Image Container */}
-                  <div 
-                    className="relative aspect-[4/5] overflow-hidden bg-gray-50 cursor-zoom-in"
-                    onClick={() => setSelectedImage(img)}
+                <div className="flex flex-wrap gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSampleModal({
+                        category: category.title,
+                        productName: category.title,
+                        productReference: category.id
+                      })
+                    }
+                    className="min-h-[42px] px-4 border border-slate-300 hover:border-slate-900 text-slate-900 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors"
                   >
-                    <img 
-                      src={img} 
-                      alt={`${category.title} Design ${index + 1}`}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                      referrerPolicy="no-referrer"
-                    />
-                    <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition-colors" />
-                    <div className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <div className="bg-white/90 p-2 rounded-full shadow-lg">
-                        <ZoomIn size={20} className="text-gray-900" />
-                      </div>
-                    </div>
-                  </div>
+                    Sample
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openBulkModal({
+                        category: category.title,
+                        productName: category.title,
+                        productReference: category.id
+                      })
+                    }
+                    className="min-h-[42px] px-4 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-colors"
+                  >
+                    Bulk Quote
+                  </button>
+                </div>
+              </div>
 
-                  {/* Details */}
-                  <div className="p-6 flex-grow flex flex-col">
-                    <div className="flex justify-between items-start mb-2">
-                      <h3 className="font-black uppercase tracking-tight text-lg leading-tight">
-                        {category.title} Design #{index + 1}
-                      </h3>
-                      <div className="text-blue-600 font-black text-xl tracking-tighter">
-                        ${category.price}
-                      </div>
-                    </div>
-                    <p className="text-gray-500 text-xs font-bold uppercase tracking-widest mb-6">
-                      Premium Custom {category.title}
-                    </p>
-                    
-                    <button 
-                      onClick={() => handleWhatsAppOrder(`${category.title} Design #${index + 1}`)}
-                      className="mt-auto w-full bg-gray-900 text-white py-4 rounded-lg font-black uppercase tracking-widest text-xs flex items-center justify-center gap-2 hover:bg-blue-600 transition-colors shadow-lg shadow-gray-900/10"
+              {/* Product Design Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                {category.images.map((img, index) => {
+                  const designLabel = `${category.title} Design #${index + 1}`;
+                  const designRef = `${category.id}-design-${index + 1}`;
+                  return (
+                    <motion.div
+                      key={`${category.id}-${index}`}
+                      initial={{ opacity: 0, y: 12 }}
+                      whileInView={{ opacity: 1, y: 0 }}
+                      viewport={{ once: true, amount: 0.1 }}
+                      className="group bg-white border border-slate-200 rounded-2xl overflow-hidden hover:border-slate-400 hover:shadow-lg transition-all duration-200 flex flex-col"
                     >
-                      <MessageCircle size={18} />
-                      Order via WhatsApp
-                    </button>
-                  </div>
-                </motion.div>
-              ))}
+                      {/* Image Container */}
+                      <div
+                        className="relative aspect-[4/5] overflow-hidden bg-slate-50 cursor-zoom-in"
+                        onClick={() => setSelectedImage(img)}
+                      >
+                        <img
+                          src={img}
+                          alt={`${category.title} Design ${index + 1}`}
+                          loading="lazy"
+                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          referrerPolicy="no-referrer"
+                        />
+                        <div className="absolute top-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <div className="bg-white/95 p-2 rounded-full shadow-md">
+                            <ZoomIn size={18} className="text-slate-900" />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Details */}
+                      <div className="p-4 flex-grow flex flex-col">
+                        <div className="flex justify-between items-start gap-2 mb-1">
+                          <h3 className="font-black uppercase tracking-tight text-sm leading-snug text-slate-950">
+                            {designLabel}
+                          </h3>
+                          <span className="text-blue-700 font-black text-base tracking-tight shrink-0">
+                            ${category.price}
+                          </span>
+                        </div>
+                        <p className="text-slate-500 text-[11px] font-semibold mb-4">
+                          Custom {category.title} • Ref: {designRef}
+                        </p>
+
+                        <div className="mt-auto space-y-2">
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openSampleModal({
+                                  category: category.title,
+                                  productName: designLabel,
+                                  productReference: designRef
+                                })
+                              }
+                              className="min-h-[40px] border border-slate-300 hover:border-slate-900 hover:bg-slate-50 text-slate-900 rounded-lg font-bold uppercase tracking-wider text-[10px] transition-colors"
+                            >
+                              Order Sample
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openBulkModal({
+                                  category: category.title,
+                                  productName: designLabel,
+                                  productReference: designRef
+                                })
+                              }
+                              className="min-h-[40px] bg-blue-50 hover:bg-blue-700 text-blue-800 hover:text-white rounded-lg font-bold uppercase tracking-wider text-[10px] transition-colors"
+                            >
+                              Bulk Quote
+                            </button>
+                          </div>
+
+                          {/* Preserved Existing WhatsApp Button */}
+                          <button
+                            type="button"
+                            onClick={() => handleWhatsAppOrder(designLabel)}
+                            className="w-full min-h-[44px] bg-slate-950 text-white rounded-lg font-black uppercase tracking-wider text-[11px] flex items-center justify-center gap-2 hover:bg-emerald-700 transition-colors"
+                          >
+                            <MessageCircle size={16} />
+                            Order via WhatsApp
+                          </button>
+                        </div>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </div>
+            </section>
+          ))
+        ) : (
+          <div className="py-24 text-center">
+            <div className="inline-flex p-5 bg-slate-100 rounded-full mb-5">
+              <Search size={36} className="text-slate-400" />
             </div>
-          </section>
-        ))
-      ) : (
-        <div className="py-24 text-center">
-          <div className="inline-flex p-6 bg-gray-100 rounded-full mb-6">
-            <Search size={48} className="text-gray-300" />
+            <h3 className="text-xl font-black uppercase text-slate-950 mb-2">No matching designs found</h3>
+            <p className="text-slate-500 text-sm mb-6">
+              Try adjusting your search terms or selecting another collection.
+            </p>
+            <button
+              type="button"
+              onClick={() => { setSearchQuery(''); setActiveCategory('all'); }}
+              className="min-h-[44px] px-7 bg-slate-950 text-white font-black uppercase tracking-wider text-xs rounded-xl hover:bg-blue-700 transition-colors"
+            >
+              Reset All Filters
+            </button>
           </div>
-          <h3 className="text-2xl font-black uppercase mb-2">No matching designs found</h3>
-          <p className="text-gray-500 font-medium mb-8">Try adjusting your search terms or selecting a different collection.</p>
-          <button 
-            onClick={() => { setSearchQuery(''); setActiveCategory('all'); }}
-            className="px-8 py-3 bg-gray-900 text-white font-black uppercase tracking-widest text-xs rounded-xl hover:bg-blue-600 transition-colors"
-          >
-            Reset All Filters
-          </button>
-        </div>
-      )}
+        )}
       </main>
 
-      {/* Image Modal */}
+      {/* Image Preview Modal */}
       <AnimatePresence>
         {selectedImage && (
           <motion.div
@@ -654,22 +1114,24 @@ const SportStore: React.FC = () => {
             className="fixed inset-0 z-[100] bg-black/95 flex items-center justify-center p-4 md:p-8"
             onClick={() => setSelectedImage(null)}
           >
-            <button 
-              className="absolute top-8 right-8 text-white hover:text-blue-500 transition-colors"
+            <button
+              type="button"
+              aria-label="Close image preview"
+              className="absolute top-6 right-6 text-white hover:text-blue-400 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
               onClick={() => setSelectedImage(null)}
             >
-              <X size={40} />
+              <X size={34} />
             </button>
             <motion.div
-              initial={{ scale: 0.9 }}
+              initial={{ scale: 0.94 }}
               animate={{ scale: 1 }}
-              exit={{ scale: 0.9 }}
+              exit={{ scale: 0.94 }}
               className="relative max-w-5xl w-full h-full flex items-center justify-center"
               onClick={(e) => e.stopPropagation()}
             >
-              <img 
-                src={selectedImage} 
-                alt="Product Preview" 
+              <img
+                src={selectedImage}
+                alt="Manufacturing Design Preview"
                 className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
                 referrerPolicy="no-referrer"
               />
@@ -678,21 +1140,55 @@ const SportStore: React.FC = () => {
         )}
       </AnimatePresence>
 
-      {/* Call to Action Section */}
-      <section className="bg-gray-900 text-white py-20">
-        <div className="max-w-7xl mx-auto px-4 text-center">
-          <h2 className="text-3xl font-black italic uppercase tracking-tighter mb-8">Ready to Start Your Bulk Order?</h2>
-          <p className="text-gray-400 max-w-2xl mx-auto mb-12 font-medium">
-            Join thousands of teams worldwide who trust our factory for their professional sports uniforms. High capacity, fast turnaround, and premium quality guaranteed.
+      {/* Closing B2B Call to Action */}
+      <section className="bg-slate-950 text-white py-16 sm:py-20 border-t border-white/10">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-amber-400 mb-3">
+            Sialkot, Pakistan • International Export Desk
           </p>
-          <button 
-            onClick={() => handleWhatsAppOrder('Bulk Order Inquiry')}
-            className="bg-blue-600 hover:bg-blue-700 text-white px-12 py-5 rounded-full font-black uppercase tracking-widest transition-all shadow-xl shadow-blue-600/20"
-          >
-            Get a Custom Quote
-          </button>
+          <h2 className="text-2xl sm:text-4xl font-black uppercase tracking-tight mb-4">
+            Ready to Start Your Sample or Bulk Production Brief?
+          </h2>
+          <p className="text-slate-300 text-sm sm:text-base max-w-2xl mx-auto mb-8 leading-relaxed">
+            Every enquiry is saved directly for our manufacturing team with a unique reference ID and formatted WhatsApp handoff. Final pricing, fabric details, and lead times are confirmed on your quotation.
+          </p>
+          <div className="flex flex-col sm:flex-row justify-center gap-3.5">
+            <button
+              type="button"
+              onClick={() => openSampleModal()}
+              className="min-h-[50px] px-8 bg-white hover:bg-slate-100 text-slate-950 rounded-xl font-black uppercase tracking-wider text-xs inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <FileText size={16} /> Order a Sample
+            </button>
+            <button
+              type="button"
+              onClick={() => openBulkModal()}
+              className="min-h-[50px] px-8 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-black uppercase tracking-wider text-xs inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <Package size={16} /> Request Bulk Order Quote
+            </button>
+            <button
+              type="button"
+              onClick={() => handleWhatsAppOrder('Bulk Order Inquiry')}
+              className="min-h-[50px] px-8 border border-white/25 hover:bg-emerald-700 hover:border-emerald-600 text-white rounded-xl font-black uppercase tracking-wider text-xs inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <MessageCircle size={16} /> WhatsApp Us
+            </button>
+          </div>
         </div>
       </section>
+
+      {/* Dedicated Sample Order & Bulk Quote Modals */}
+      <SampleOrderModal
+        isOpen={isSampleModalOpen}
+        onClose={() => setIsSampleModalOpen(false)}
+        prefill={modalPrefill}
+      />
+      <BulkQuoteModal
+        isOpen={isBulkModalOpen}
+        onClose={() => setIsBulkModalOpen(false)}
+        prefill={modalPrefill}
+      />
     </div>
   );
 };
